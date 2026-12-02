@@ -17,7 +17,7 @@ from telegram.constants import ParseMode
 BOT_TOKEN = "YOUR_BOT_TOKEN"
 BOT_USERNAME = "SM_File_Sharing_Bot" # Change your bot username without @
 CHANNEL_ID = -10012345678          # private storage channel
-DELETE_AFTER = 300                        # 5 minutes
+DELETE_AFTER = 7200                      # 2 hours
 # =========================================
 
 # In-memory database (link -> file info)
@@ -72,7 +72,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Warning message
         await update.message.reply_text(
             "⚠️ <b>SECURITY NOTICE</b>\n\n"
-            "This file will be automatically deleted from your chat in <b>5 minutes</b>.\n"
+            "This file will be automatically deleted from your chat in <b>2 hours</b>.\n"
             "Please download or save it immediately.",
             parse_mode=ParseMode.HTML
         )
