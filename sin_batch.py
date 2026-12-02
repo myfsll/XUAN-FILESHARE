@@ -71,11 +71,11 @@ async def capture(update, context, bot, gate, storage_channel_id):
 
 async def action(update, context, bot, bot_username):
     q = update.callback_query
-    await q.answer()
     session = context.user_data.get("sin_batch_upload")
     if session and q.from_user.id != session["owner_id"]:
         await q.answer("Sesi ini milik pengguna lain.", show_alert=True)
         return
+    await q.answer()
     if session and asyncio.get_running_loop().time() - session["created"] > 7200:
         context.user_data.pop("sin_batch_upload", None)
         session = None
