@@ -3,6 +3,7 @@ import logging
 import os
 import secrets
 import sqlite3
+from io import BytesIO
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -14,6 +15,9 @@ from telegram.ext import (
 )
 
 import sin_fileshare_db as storage
+from payment.kipay import KipayClient, KipayError
+from payment import store as payment_store
+from payment.webhook import start_webhook_server, stop_webhook_server
 from force_subscribe import (
     check_all_subscriptions, subscription_keyboard, subscription_message,
 )
@@ -79,7 +83,11 @@ def build_admin_help_text() -> str:
         "/system — CPU/RAM jika psutil tersedia.\n/activity — Ringkasan aktivitas.\n/logs — Info log hosting.\n\n"
         "<b>7. Maintenance &amp; Database</b>\n"
         "/backup — Buat dan kirim backup SQLite.\n/dbstats — Statistik database.\n"
-        "/dbcheck — Integrity check.\n/health — Pemeriksaan kesehatan."
+        "/dbcheck — Integrity check.\n/health — Pemeriksaan kesehatan.\n\n"
+        "<b>8. Payment Gateway (Sandbox)</b>\n"
+        "/kipaytest &lt;AMOUNT&gt; — Buat QRIS sandbox untuk pengujian admin.\n"
+        "/kipaystatus &lt;TRX_ID&gt; — Periksa status transaksi sandbox.\n"
+        "/kipaysimulate &lt;TRX_ID&gt; — Simulasikan pembayaran sandbox."
     )
 
 async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -463,6 +471,121 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
         pass
 
 
+async def kipaytest(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin-only sandbox smoke test; does not sell or deliver a product."""
+    if not is_admin(update):
+        return
+    if os.getenv("KIPAY_MODE", "sandbox").lower() != "sandbox":
+        await update.effective_message.reply_text(
+            "⛔ /kipaytest hanya boleh digunakan saat KIPAY_MODE=sandbox."
+        )
+        return
+    if not context.args or not context.args[0].isdigit():
+        await update.effective_message.reply_text("Format: /kipaytest <AMOUNT> (rupiah, angka bulat).")
+        return
+    amount = int(context.args[0])
+    if amount < 1 or amount > 100000000:
+        await update.effective_message.reply_text("Nominal harus antara Rp1 dan Rp100.000.000.")
+        return
+
+    order_ref = "SINTEST-" + secrets.token_hex(5).upper()
+    try:
+        client = KipayClient()
+        result = await client.create_transaction(amount, order_ref)
+        if str(result.get("mode", "")).lower() != "sandbox" or not str(result["trx_id"]).startswith("SBX-"):
+            await update.effective_message.reply_text(
+                "⛔ KiPay tidak mengembalikan transaksi sandbox. Transaksi tidak disimpan sebagai tes."
+            )
+            return
+        payment_store.create_payment_order(order_ref, update.effective_user.id, amount, result)
+        qr = await client.get_qr_png(result["trx_id"])
+        caption = (
+            "🧪 <b>KIPAY QRIS SANDBOX</b>\n\n"
+            f"Order: <code>{order_ref}</code>\n"
+            f"Transaksi: <code>{result['trx_id']}</code>\n"
+            f"Nominal dasar: <b>Rp{int(result.get('requested_amount') or amount):,}</b>\n"
+            f"Total QRIS: <b>Rp{int(result['amount']):,}</b>\n"
+            f"Biaya gateway: Rp{int(result.get('fee_amount') or 0):,}\n"
+            f"Status: <b>{result.get('status', 'pending')}</b>\n"
+            f"Kedaluwarsa: {result.get('expires_at') or '-'}\n\n"
+            "Ini transaksi pengujian. Tidak ada produk yang dikirim otomatis."
+        )
+        photo = BytesIO(qr)
+        photo.name = "kipay-sandbox-qris.png"
+        await update.effective_message.reply_photo(photo=photo, caption=caption, parse_mode=ParseMode.HTML)
+    except (KipayError, ValueError, sqlite3.Error):
+        logger.exception("KiPay sandbox test failed")
+        await update.effective_message.reply_text(
+            "❌ Gagal membuat QRIS sandbox. Periksa API key, mode project, dan log hosting."
+        )
+
+
+async def kipaystatus(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        return
+    if not context.args:
+        await update.effective_message.reply_text("Format: /kipaystatus <TRX_ID>")
+        return
+    trx_id = context.args[0]
+    local = payment_store.get_payment_by_trx(trx_id)
+    if not local:
+        await update.effective_message.reply_text("Transaksi tidak ditemukan di database SIN.")
+        return
+    try:
+        latest = await KipayClient().get_transaction(trx_id)
+        if int(latest.get("amount") or 0) != int(local["amount"]):
+            await update.effective_message.reply_text("⚠️ Nominal transaksi tidak cocok. Status lokal tidak diubah.")
+            return
+        payment_store.update_payment_status(trx_id, latest)
+        await update.effective_message.reply_text(
+            f"Transaksi: {trx_id}\nStatus KiPay: {latest.get('status')}\n"
+            f"Nominal: Rp{int(latest.get('amount') or 0):,}\n"
+            f"Status lokal: {payment_store.get_payment_by_trx(trx_id)['status']}"
+        )
+    except KipayError:
+        logger.exception("KiPay status lookup failed for %s", trx_id)
+        await update.effective_message.reply_text("❌ Gagal mengecek status ke KiPay.")
+
+
+async def kipaysimulate(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        return
+    if os.getenv("KIPAY_MODE", "sandbox").lower() != "sandbox":
+        await update.effective_message.reply_text("⛔ Simulasi hanya tersedia dalam mode sandbox.")
+        return
+    if not context.args:
+        await update.effective_message.reply_text("Format: /kipaysimulate <TRX_ID>")
+        return
+    trx_id = context.args[0]
+    local = payment_store.get_payment_by_trx(trx_id)
+    if not local:
+        await update.effective_message.reply_text("Transaksi tidak ditemukan di database SIN.")
+        return
+    try:
+        client = KipayClient()
+        await client.simulate_transaction(trx_id)
+        latest = await client.get_transaction(trx_id)
+        if int(latest.get("amount") or 0) != int(local["amount"]):
+            await update.effective_message.reply_text("⚠️ Nominal tidak cocok. Status lokal tidak diubah.")
+            return
+        payment_store.update_payment_status(trx_id, latest)
+        await update.effective_message.reply_text(
+            f"🧪 Simulasi dikirim. Status KiPay: {latest.get('status')}. "
+            "Webhook akan memperbarui status jika endpoint sudah terhubung."
+        )
+    except KipayError as exc:
+        logger.exception("KiPay sandbox simulation failed for %s", trx_id)
+        await update.effective_message.reply_text(f"❌ Simulasi gagal: {exc}")
+
+
+async def _payment_post_init(application):
+    await start_webhook_server(application)
+
+
+async def _payment_post_shutdown(application):
+    await stop_webhook_server(application)
+
+
 async def createbatch(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await sin_batch.begin(update, context, subscription_gate)
 
@@ -486,7 +609,15 @@ def main():
         logger.warning("CHANNEL_ID is still the example value; configure your storage channel.")
 
     storage.init_db()
-    app = Application.builder().token(BOT_TOKEN).job_queue(None).build()
+    payment_store.init_payment_db()
+    app = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .job_queue(None)
+        .post_init(_payment_post_init)
+        .post_shutdown(_payment_post_shutdown)
+        .build()
+    )
 
     app.add_handler(CommandHandler("addchannel", add_channel))
     app.add_handler(CommandHandler("delchannel", del_channel))
@@ -494,6 +625,9 @@ def main():
     app.add_handler(CommandHandler("testchannels", test_channels))
     app.add_handler(CommandHandler("help", admin_help))
     app.add_handler(CommandHandler("createbatch", createbatch))
+    app.add_handler(CommandHandler("kipaytest", kipaytest))
+    app.add_handler(CommandHandler("kipaystatus", kipaystatus))
+    app.add_handler(CommandHandler("kipaysimulate", kipaysimulate))
     app.add_handler(CallbackQueryHandler(batch_upload_callback, pattern=r"^sin_batch_(?:add|finish|cancel)$"))
     import sin_admin
     sin_admin.register(app)
