@@ -57,6 +57,29 @@ class ForceSubscribeTests(unittest.IsolatedAsyncioTestCase):
         result = await check_all_subscriptions(bot, 42, channels)
         self.assertEqual([joined for _, joined in result], [True, False])
 
+    async def test_membership_is_rechecked_on_each_access(self):
+        bot = SimpleNamespace(get_chat_member=AsyncMock(side_effect=[
+            SimpleNamespace(status="member"),
+            SimpleNamespace(status="left"),
+        ]))
+        channel = {"chat_id": "-1001", "title": "A", "join_url": "https://t.me/a"}
+        first = await check_all_subscriptions(bot, 42, [channel])
+        second = await check_all_subscriptions(bot, 42, [channel])
+        self.assertTrue(first[0][1])
+        self.assertFalse(second[0][1])
+        self.assertEqual(bot.get_chat_member.await_count, 2)
+
+    async def test_restricted_user_only_passes_when_is_member_is_true(self):
+        bot = SimpleNamespace(get_chat_member=AsyncMock(side_effect=[
+            SimpleNamespace(status="restricted", is_member=True),
+            SimpleNamespace(status="restricted", is_member=False),
+        ]))
+        channel = {"chat_id": "-1001", "title": "A", "join_url": "https://t.me/a"}
+        first = await check_all_subscriptions(bot, 42, [channel])
+        second = await check_all_subscriptions(bot, 42, [channel])
+        self.assertTrue(first[0][1])
+        self.assertFalse(second[0][1])
+
     async def test_api_error_is_not_treated_as_joined(self):
         from telegram.error import TimedOut
         bot = SimpleNamespace(get_chat_member=AsyncMock(side_effect=TimedOut("timeout")))
