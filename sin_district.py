@@ -369,14 +369,15 @@ def _set_order_status(order_ref, status, note=""):
 
 def _progress(status):
     stages = [
-        "Pesanan dibuat", "Menunggu pembayaran", "Pembayaran diverifikasi",
-        "Menyiapkan produk", "Mengirim produk", "Pesanan selesai",
+        "Pesanan dibuat", "Membuat invoice", "Menunggu pembayaran",
+        "Pembayaran diverifikasi", "Menyiapkan produk",
+        "Mengirim produk", "Pesanan selesai",
     ]
     mapping = {
-        "creating_payment": 1, "payment_failed": 1,
-        "awaiting_payment": 2, "cancelled": 2, "expired": 2,
-        "paid": 3, "preparing": 4, "delivery_failed": 5,
-        "delivering": 5, "completed": 6,
+        "creating_payment": 2, "payment_failed": 2,
+        "awaiting_payment": 3, "cancelled": 3, "expired": 3,
+        "paid": 4, "preparing": 5, "delivery_failed": 6,
+        "delivering": 6, "completed": 7,
     }
     current = mapping.get(status, 1)
     terminal_marks = {
