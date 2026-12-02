@@ -1,12 +1,16 @@
-"""Fail-closed Force Subscribe checks and Telegram UI helpers."""
+"""Per-user Force Subscribe verification and dynamic Telegram keyboard helpers."""
+import logging
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import TelegramError
+
+logger = logging.getLogger(__name__)
 
 MEMBER_STATUSES = {"member", "administrator", "creator"}
 
 
 async def is_user_subscribed(bot, user_id, channel):
-    """Return True only for a positively confirmed membership."""
+    """Return True only when Telegram positively confirms membership."""
     member = await bot.get_chat_member(chat_id=channel["chat_id"], user_id=user_id)
     status = getattr(member, "status", None)
     if status in MEMBER_STATUSES:
@@ -15,33 +19,64 @@ async def is_user_subscribed(bot, user_id, channel):
 
 
 async def check_all_subscriptions(bot, user_id, channels):
-    """Fail closed: API errors are surfaced separately, never treated as joined."""
+    """Check every channel independently; API failures fail closed for that channel."""
     results = []
-    for channel in channels:
-        joined = await is_user_subscribed(bot, user_id, channel)
+    for original in channels:
+        channel = dict(original)
+        try:
+            joined = await is_user_subscribed(bot, user_id, channel)
+            channel["_check_error"] = False
+        except TelegramError:
+            logger.exception(
+                "Force Subscribe membership check failed for user=%s channel=%s",
+                user_id, channel.get("chat_id"),
+            )
+            joined = False
+            channel["_check_error"] = True
         results.append((channel, joined))
     return results
 
 
-def subscription_keyboard(channels):
+def subscription_keyboard(results):
+    """Build a per-user keyboard with two channel buttons per row."""
     rows = []
-    for channel in channels:
-        rows.append([InlineKeyboardButton(
-            text=f"JOIN {channel['title'][:45]}",
+    channel_row = []
+    for item in results:
+        if isinstance(item, tuple):
+            channel, joined = item
+        else:
+            channel = item
+            joined = bool(channel.get("_joined", False))
+        channel_row.append(InlineKeyboardButton(
+            text=f"{channel['title'][:45]}",
             url=channel["join_url"],
-        )])
+            style="success" if joined else "primary",
+        ))
+        if len(channel_row) == 2:
+            rows.append(channel_row)
+            channel_row = []
+    if channel_row:
+        rows.append(channel_row)
     rows.append([InlineKeyboardButton(
         text="CHECK SUBSCRIPTION",
         callback_data="sin_check_subscription",
+        style="success",
     )])
     return InlineKeyboardMarkup(rows)
 
 
-def subscription_message(channels):
-    names = "\n".join(f"• {c['title']}" for c in channels)
-    return (
-        "🔒 <b>AKSES DIBATASI</b>\n\n"
-        "Silakan bergabung ke semua channel wajib berikut, lalu tekan "
-        "<b>CHECK SUBSCRIPTION</b>.\n\n"
-        f"{names}"
-    )
+def subscription_message(results):
+    missing = [channel for channel, joined in results if not joined]
+    unavailable = [channel for channel in missing if channel.get("_check_error")]
+    lines = []
+    if missing:
+        lines.append("Silakan bergabung ke semua channel yang masih belum terpenuhi:")
+        lines.extend(f"• {c['title']}" for c in missing)
+    if unavailable:
+        lines.extend([
+            "",
+            "⚠️ Status beberapa channel belum dapat diverifikasi oleh Telegram. "
+            "Akses tetap dikunci sampai pemeriksaan berhasil.",
+        ])
+    lines.extend(["", "Setelah bergabung, tekan CHECK SUBSCRIPTION."])
+    return "🔒 <b>AKSES DIBATASI</b>\n\n" + "\n".join(lines)

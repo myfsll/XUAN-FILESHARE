@@ -254,8 +254,9 @@ class ForceSubscribeTests(unittest.IsolatedAsyncioTestCase):
         from telegram.error import TimedOut
         bot = SimpleNamespace(get_chat_member=AsyncMock(side_effect=TimedOut("timeout")))
         channels = [{"chat_id": "-1001", "title": "A", "join_url": "https://t.me/a"}]
-        with self.assertRaises(TimedOut):
-            await check_all_subscriptions(bot, 42, channels)
+        result = await check_all_subscriptions(bot, 42, channels)
+        self.assertFalse(result[0][1])
+        self.assertTrue(result[0][0]["_check_error"])
 
 
 if __name__ == "__main__":

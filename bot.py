@@ -116,36 +116,35 @@ async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if not channels:
         return True
 
-    try:
-        results = await check_all_subscriptions(
-            context.bot, update.effective_user.id, channels
-        )
-    except TelegramError:
-        logger.exception("Force Subscribe check failed; access denied")
-        message = (
-            "⚠️ <b>Subscription check is temporarily unavailable.</b>\n"
-            "Please try again shortly. Access remains locked until verification succeeds."
-        )
-        if update.callback_query:
-            await update.callback_query.answer(
-                "Pemeriksaan gagal. Coba lagi nanti.", show_alert=True
-            )
-        elif update.effective_message:
-            await update.effective_message.reply_text(
-                message, parse_mode=ParseMode.HTML
-            )
-        return False
-
+    results = await check_all_subscriptions(
+        context.bot, update.effective_user.id, channels
+    )
     missing = [channel for channel, joined in results if not joined]
-    if missing:
-        if update.callback_query:
-            await update.callback_query.answer(
-                "Kamu belum bergabung ke semua channel wajib.", show_alert=True
+    unavailable = [channel for channel in missing if channel.get("_check_error")]
+
+    if update.callback_query:
+        # Rebuild this message using this Telegram user's fresh membership results.
+        try:
+            await update.callback_query.edit_message_reply_markup(
+                reply_markup=subscription_keyboard(results)
             )
-        elif update.effective_message:
+        except TelegramError:
+            logger.exception("Could not refresh Force Subscribe keyboard")
+        if missing:
+            if unavailable:
+                alert = "Status beberapa channel gagal diperiksa. Coba lagi sebentar."
+            else:
+                names = ", ".join(channel["title"] for channel in missing[:4])
+                alert = f"Belum bergabung: {names}"
+            await update.callback_query.answer(alert, show_alert=True)
+            return False
+        return True
+
+    if missing:
+        if update.effective_message:
             await update.effective_message.reply_text(
-                subscription_message(missing),
-                reply_markup=subscription_keyboard(missing),
+                subscription_message(results),
+                reply_markup=subscription_keyboard(results),
                 parse_mode=ParseMode.HTML,
             )
         return False
