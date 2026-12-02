@@ -86,13 +86,12 @@ async def add_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if len(context.args) < 2:
         await update.message.reply_text(
-            "Format: /addchannel <CHAT_ID> <JOIN_URL>\n"
-            "Contoh: /addchannel -1001234567890 https://t.me/channelname"
+            "Format: /addchannel <CHAT_ID>\n"
+            "Bot harus menjadi admin channel dan memiliki izin membuat invite link."
         )
         return
 
     chat_id = context.args[0]
-    join_url = context.args[1] if len(context.args) > 1 else ""
     if not chat_id.lstrip("-").isdigit():
         await update.message.reply_text("CHAT_ID tidak valid.")
         return
@@ -105,14 +104,11 @@ async def add_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "Bot belum menjadi admin channel tersebut. Jadikan bot admin lalu ulangi."
             )
             return
-        if not join_url:
-            if chat.username:
-                join_url = f"https://t.me/{chat.username}"
-            else:
-                join_url = await context.bot.export_chat_invite_link(chat_id)
-        if not join_url.startswith(("https://t.me/", "https://telegram.me/")):
-            await update.message.reply_text("JOIN_URL harus berupa tautan Telegram yang valid.")
-            return
+        # Generate the invite URL from this exact channel to prevent wrong-channel buttons.
+        if chat.username:
+            join_url = f"https://t.me/{chat.username}"
+        else:
+            join_url = await context.bot.export_chat_invite_link(chat_id)
         storage.add_required_channel(chat_id, chat.title or str(chat_id), join_url)
         await update.message.reply_text(
             f"✅ Force Subscribe ditambahkan: {chat.title}\n"
@@ -283,9 +279,9 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ================= SUBSCRIPTION CALLBACK =================
 async def check_subscription_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
     if not await subscription_gate(update, context):
         return
+    await query.answer()
 
     code = context.user_data.pop("pending_file_code", None)
     if code:
