@@ -4,8 +4,6 @@ import os
 import secrets
 import sqlite3
 
-from html import escape
-
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
