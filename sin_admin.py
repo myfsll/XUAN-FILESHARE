@@ -82,9 +82,9 @@ async def unban(update, context):
 
 async def banned(update, context):
     if await _deny(update): return
-    rows = db.list_users(50, 0, True)
-    await update.effective_message.reply_text("DAFTAR BANNED\n" + ("\n".join(str(r["user_id"]) for r in rows) or "Kosong."))
-
+    page = max(1, int(context.args[0])) if context.args and context.args[0].isdigit() else 1
+    rows = db.list_users(15, (page - 1) * 15, True)
+    await update.effective_message.reply_text("DAFTAR BANNED — halaman %s\\n%s" % (page, "\\n".join(str(r["user_id"]) for r in rows) or "Kosong."))
 
 async def userstats(update, context):
     if await _deny(update): return
