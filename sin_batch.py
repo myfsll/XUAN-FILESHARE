@@ -3,7 +3,7 @@ import asyncio
 import secrets
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
+from telegram.error import TelegramError, RetryAfter
 import sin_fileshare_db as db
 
 def upload_keyboard():
@@ -17,10 +17,16 @@ async def deliver_file(bot, chat_id, item):
     args = (chat_id, item["file_id"])
     kwargs = {"caption": item.get("caption")}
     kind = item["file_type"]
-    if kind == "photo": return await bot.send_photo(*args, **kwargs)
-    if kind == "video": return await bot.send_video(*args, **kwargs)
-    if kind == "audio": return await bot.send_audio(*args, **kwargs)
-    return await bot.send_document(*args, **kwargs)
+    for attempt in range(2):
+        try:
+            if kind == "photo": return await bot.send_photo(*args, **kwargs)
+            if kind == "video": return await bot.send_video(*args, **kwargs)
+            if kind == "audio": return await bot.send_audio(*args, **kwargs)
+            return await bot.send_document(*args, **kwargs)
+        except RetryAfter as wait:
+            if attempt:
+                raise
+            await asyncio.sleep(float(wait.retry_after) + 1)
 
 async def begin(update, context, gate):
     db.register_user(update.effective_user)
