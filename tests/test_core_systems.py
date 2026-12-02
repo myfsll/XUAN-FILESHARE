@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, SimpleNamespace
 
 import sin_fileshare_db as db
@@ -23,6 +24,13 @@ class PersistentLinkTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first["file_id"], "telegram-file-id")
         self.assertIsNotNone(db.get_file("shared-code"))
+
+    def test_concurrent_users_can_resolve_the_same_link(self):
+        db.save_file("shared-concurrent", "stable-file-id", "video", "parallel")
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            results = list(pool.map(lambda _: db.get_file("shared-concurrent"), range(48)))
+        self.assertEqual(len(results), 48)
+        self.assertTrue(all(item["file_id"] == "stable-file-id" for item in results))
 
     def test_multiple_distinct_links_and_channel_config(self):
         db.save_file("code-a", "file-a", "document", None)
