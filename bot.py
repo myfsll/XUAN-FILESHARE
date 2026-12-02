@@ -93,7 +93,12 @@ def build_admin_help_text() -> str:
         "/district_order &lt;ORDER_REF&gt; — Detail dan progres order.\n"
         "/district_voucher CODE percent|fixed VALUE [MIN] — Buat voucher.\n"
         "/district_retry &lt;ORDER_REF&gt; — Ulangi pengiriman.\n"
-        "/district_testimonial &lt;ORDER_REF&gt; — Buat format testimoni.\n"
+        "/district_testimonial &lt;ORDER_REF&gt; — Buat format testimoni lama.\n"
+        "/settestichannel &lt;CHANNEL_ID&gt; — Atur channel publikasi testimoni.\n"
+        "/testichannel — Cek channel dan izin publikasi.\n"
+        "/testimoni — Kirim contoh testimoni ke channel.\n"
+        "/deltestichannel — Hapus channel dengan konfirmasi.\n"
+        "/retrytestimoni &lt;ORDER_ID&gt; — Ulangi publikasi testimoni PAID.\n"
         "/reports — Daftar laporan bug/CS terbaru."
     )
 
