@@ -42,7 +42,8 @@ def init_db():
         )""")
         # Additive migration for existing single-file records.
         for name, declaration in {
-            "owner_id": "INTEGER", "file_name": "TEXT", "file_size": "INTEGER"
+            "owner_id": "INTEGER", "file_name": "TEXT", "file_size": "INTEGER",
+            "storage_message_id": "INTEGER", "storage_chat_id": "TEXT"
         }.items():
             if name not in _columns(conn, "shared_files"):
                 conn.execute(f"ALTER TABLE shared_files ADD COLUMN {name} {declaration}")
@@ -83,19 +84,21 @@ def init_db():
         )""")
 
 
-def save_file(code, file_id, file_type, caption, owner_id=None, file_name=None, file_size=None):
+def save_file(code, file_id, file_type, caption, owner_id=None, file_name=None, file_size=None,
+              storage_message_id=None, storage_chat_id=None):
     with connection() as conn:
         conn.execute(
-            """INSERT INTO shared_files(code,file_id,file_type,caption,owner_id,file_name,file_size)
-               VALUES(?,?,?,?,?,?,?)""",
-            (code, file_id, file_type, caption, owner_id, file_name, file_size),
+            """INSERT INTO shared_files(code,file_id,file_type,caption,owner_id,file_name,file_size,
+               storage_message_id,storage_chat_id) VALUES(?,?,?,?,?,?,?,?,?)""",
+            (code, file_id, file_type, caption, owner_id, file_name, file_size,
+             storage_message_id, str(storage_chat_id) if storage_chat_id is not None else None),
         )
 
 
 def get_file(code):
     with connection() as conn:
         row = conn.execute(
-            "SELECT file_id,file_type,caption,file_name,file_size,owner_id,created_at FROM shared_files WHERE code=?",
+            "SELECT file_id,file_type,caption,file_name,file_size,owner_id,storage_message_id,storage_chat_id,created_at FROM shared_files WHERE code=?",
             (code,),
         ).fetchone()
         return dict(row) if row else None
