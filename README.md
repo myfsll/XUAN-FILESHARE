@@ -77,6 +77,31 @@ Set these environment variables in your hosting panel:
 The bot must be an administrator in the private storage channel. SQLite stores reusable file-link mappings and required-channel configuration across restarts.
 
 
+### KiPay QRIS adapter (sandbox foundation)
+
+The repository includes a server-side KiPay adapter and a signed webhook receiver. Existing File Share upload, reusable links, batch delivery, Force Subscribe, admin tools, and SQLite data remain separate and are preserved.
+
+Configure these hosting environment variables:
+
+- `KIPAY_MODE=sandbox` — sandbox-only test commands are enabled only in this mode.
+- `KIPAY_API_KEY` — KiPay sandbox project API key.
+- `KIPAY_WEBHOOK_SECRET` — webhook signing secret from the KiPay project.
+- `KIPAY_BASE_URL=https://api.kipay.biz.id` — API base URL.
+- `KIPAY_WEBHOOK_HOST=0.0.0.0`
+- `KIPAY_WEBHOOK_PORT=8080` — use the port assigned/exposed by your hosting provider.
+
+Set the webhook URL in the KiPay dashboard to the public HTTPS address of your bot host followed by `/kipay/webhook` (for example, `https://YOUR_PUBLIC_HOST/kipay/webhook`). The host must forward that public HTTPS route to the configured listening port. Do not expose the API key or webhook secret in GitHub or Telegram.
+
+Admin sandbox commands:
+
+- `/kipaytest <AMOUNT>` — create a sandbox QRIS invoice and show its QR image.
+- `/kipaystatus <TRX_ID>` — fetch the latest status from KiPay and synchronize the local record.
+- `/kipaysimulate <TRX_ID>` — simulate payment for an SBX transaction.
+
+The webhook validates the KiPay HMAC-SHA256 signature and timestamp, fetches the transaction status server-to-server, checks the final amount, and applies status changes idempotently. Duplicate deliveries cannot mark a transaction paid twice. Sandbox payment tests do not deliver any product.
+
+**Important scope:** the current SIN - FILE SHARE repository does not yet contain the SIN DISTRICT product catalogue, cart, or order-fulfilment workflow. This change adds the reusable payment adapter, persistent payment records, webhook receiver, and admin-only sandbox smoke-test commands; it does not pretend that a customer-facing store or automatic product delivery is already implemented. Keep `KIPAY_MODE=sandbox` until the live credentials, public webhook URL, merchant setup, and production approval have been verified.
+
 ### User and batch management
 
 - `/createbatch` — start a private, per-user multi-file upload session
