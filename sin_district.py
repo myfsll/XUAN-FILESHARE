@@ -75,6 +75,13 @@ def init_db():
             product_summary TEXT NOT NULL, quantity INTEGER NOT NULL,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS district_cart_items (
+            user_id INTEGER NOT NULL,
+            mode TEXT NOT NULL CHECK(mode IN ('listvip','bulk')),
+            product_id INTEGER NOT NULL REFERENCES district_products(product_id),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(user_id, mode, product_id)
+        )""")
 
 
 def _event(conn, order_ref, status, note=""):
@@ -109,6 +116,57 @@ def get_product(product_id):
     with db.connection() as conn:
         row = conn.execute("SELECT * FROM district_products WHERE product_id=?", (int(product_id),)).fetchone()
         return dict(row) if row else None
+
+
+def get_cart_items(user_id, mode):
+    if mode not in {"listvip", "bulk"}:
+        raise ValueError("Mode keranjang tidak valid.")
+    with db.connection() as conn:
+        rows = conn.execute(
+            """SELECT c.product_id FROM district_cart_items c
+               JOIN district_products p ON p.product_id=c.product_id
+               WHERE c.user_id=? AND c.mode=? AND p.active=1
+                 AND (p.stock=-1 OR p.stock>0)
+               ORDER BY c.created_at,c.product_id""",
+            (int(user_id), mode),
+        ).fetchall()
+    return {str(row["product_id"]): 1 for row in rows}
+
+
+def toggle_cart_item(user_id, mode, product_id):
+    if mode not in {"listvip", "bulk"}:
+        raise ValueError("Mode keranjang tidak valid.")
+    product = get_product(product_id)
+    if not product or not product["active"] or product["stock"] == 0:
+        return False, "Produk tidak tersedia."
+    with db.connection() as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM district_cart_items WHERE user_id=? AND mode=? AND product_id=?",
+            (int(user_id), mode, int(product_id)),
+        ).fetchone()
+        if exists:
+            if mode == "bulk":
+                conn.execute(
+                    "DELETE FROM district_cart_items WHERE user_id=? AND mode=? AND product_id=?",
+                    (int(user_id), mode, int(product_id)),
+                )
+                return False, "Pilihan produk dibatalkan."
+            return True, "Produk sudah ada di keranjang LIST VIP."
+        conn.execute(
+            "INSERT INTO district_cart_items(user_id,mode,product_id) VALUES(?,?,?)",
+            (int(user_id), mode, int(product_id)),
+        )
+    return True, "Produk ditambahkan."
+
+
+def clear_cart(user_id, mode):
+    if mode not in {"listvip", "bulk"}:
+        raise ValueError("Mode keranjang tidak valid.")
+    with db.connection() as conn:
+        conn.execute(
+            "DELETE FROM district_cart_items WHERE user_id=? AND mode=?",
+            (int(user_id), mode),
+        )
 
 
 def set_stock(product_id, stock):
@@ -444,68 +502,106 @@ def format_order(order):
     )
 
 
+def _button(text, callback_data, style=None):
+    kwargs = {"text": text, "callback_data": callback_data}
+    if style:
+        kwargs["style"] = style
+    return InlineKeyboardButton(**kwargs)
+
+
 def _main_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🛍 LIST VIP", callback_data="district:list:0"),         InlineKeyboardButton("📦 STOK", callback_data="district:stock")],
-        [InlineKeyboardButton("🧺 BORONG VIP", callback_data="district:bulk"),
-         InlineKeyboardButton("🧾 RIWAYAT ORDER", callback_data="district:history")],
-        [InlineKeyboardButton("📖 CARA ORDER", callback_data="district:howto"),
-         InlineKeyboardButton("ℹ️ ABOUT", callback_data="district:about")],
-        [InlineKeyboardButton("INFORMATION", callback_data="district:info"),
-         InlineKeyboardButton("HELP CENTER", callback_data="district:help")],
-        [InlineKeyboardButton("📁 FILESHARE", callback_data="district:fileshare")],
+        [_button("LIST VIP", "district:listvip", "primary")],
+        [_button("BORONG VIP", "district:bulk_vip", "primary")],
+        [_button("RIWAYAT ORDER", "district:history")],
+        [_button("HELP / CUSTOMER SERVICE", "district:help")],
+        [_button("KEMBALI KE WELCOME", "welcome:home")],
     ])
 
 
-def _catalog_keyboard(products, offset=0):
+def _catalog_products():
+    return list_products(active_only=True, limit=50)
+
+
+def _cart_totals(user_id, mode):
+    cart = get_cart_items(user_id, mode)
+    products = [get_product(pid) for pid in cart]
+    products = [p for p in products if p and p["active"]]
+    total = sum(int(p["price"]) for p in products)
+    return cart, products, total
+
+
+def _catalog_text(title, products, selected, total):
+    lines = [f"<b>{title}</b>", ""]
+    if not products:
+        lines.append("Belum ada produk aktif.")
+    else:
+        for p in products:
+            stock = "Stok unlimited" if p["stock"] == -1 else (
+                "Stok habis" if p["stock"] == 0 else f"Stok {p['stock']}"
+            )
+            desc = html.escape((p.get("description") or "").strip())
+            lines.append(
+                f"• <b>{html.escape(p['name'])}</b> — Rp{p['price']:,} ({stock})"
+                + (f"\n  {desc}" if desc else "")
+            )
+    lines.extend(["", f"Produk dipilih: {len(selected)}", f"<b>Total: Rp{total:,}</b>"])
+    return "\n".join(lines)
+
+
+def _listvip_keyboard(products, selected):
     rows = []
     for p in products:
-        stock = "∞" if p["stock"] == -1 else str(p["stock"])
-        rows.append([InlineKeyboardButton(
-            f"{p['name']} | Rp{p['price']:,} | Stok {stock}",
-            callback_data=f"district:product:{p['product_id']}",
-        )])
-    rows.append([InlineKeyboardButton("⬅️ MENU UTAMA", callback_data="district:home")])
+        pid = str(p["product_id"])
+        chosen = pid in selected
+        label = ("✓ " if chosen else "") + f"{p['name']} — Rp{p['price']:,}"
+        rows.append([_button(label[:60], f"listvip:select:{pid}", "success" if chosen else "primary")])
+    rows.append([_button("LANJUT CHECKOUT", "listvip:checkout", "success")])
+    rows.append([_button("KEMBALI", "listvip:back")])
     return InlineKeyboardMarkup(rows)
 
 
-def _detail_keyboard(product_id):
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🛒 BELI", callback_data=f"district:buy:{product_id}")],
-        [InlineKeyboardButton("⬅️ KEMBALI KE LIST", callback_data="district:list:0")],
+def _bulk_keyboard(products, selected):
+    rows = []
+    for p in products:
+        pid = str(p["product_id"])
+        chosen = pid in selected
+        label = ("✓ " if chosen else "") + f"{p['name']} — Rp{p['price']:,}"
+        rows.append([_button(label[:60], f"bulk:toggle:{pid}", "success" if chosen else "primary")])
+    rows.extend([
+        [_button("KOSONGKAN PILIHAN", "bulk:clear", "danger")],
+        [_button("LANJUT CHECKOUT", "bulk:checkout", "success")],
+        [_button("KEMBALI", "bulk:back")],
     ])
+    return InlineKeyboardMarkup(rows)
 
 
-async def show_home(update, context, edit=False):
+async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTML):
+    message = query.message
+    if message.text is not None:
+        await message.edit_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
+    elif message.caption is not None or message.photo or message.video or message.document:
+        await message.edit_caption(caption=text, reply_markup=reply_markup, parse_mode=parse_mode)
+    else:
+        await message.reply_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
+
+
+async def show_shop_menu(update, context, edit=False):
     text = (
-        "<b>WELCOME TO SIN DISTRICT</b>\n"
-        "Digital access store — pilih layanan di bawah ini.\n\n"
-        "Pilih List VIP untuk melihat katalog produk atau Borong VIP untuk membeli beberapa produk sekaligus."
+        "<b>SIN DISTRICT — DIGITAL STORE</b>\n"
+        "Pilih layanan toko yang ingin kamu gunakan."
     )
-    if not edit:
+    if edit and update.callback_query:
+        await _edit_message(update.callback_query, text, _main_keyboard())
+    else:
         await update.effective_message.reply_text(
             text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
         )
-        return
 
-    # Callback buttons can be attached to text messages or media messages
-    # (for example, the QRIS invoice photo). Edit the matching field instead
-    # of always calling edit_message_text, which fails on photo-only messages.
-    message = update.callback_query.message
-    if message.text is not None:
-        await message.edit_text(
-            text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
-        )
-    elif message.caption is not None:
-        await message.edit_caption(
-            caption=text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
-        )
-    else:
-        # Service/media messages without text or caption cannot be edited
-        # into a text message; send the home menu as a new message instead.
-        await message.reply_text(
-            text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
-        )
+
+async def show_home(update, context, edit=False):
+    """Backward-compatible alias for the SIN DISTRICT shop menu."""
+    await show_shop_menu(update, context, edit)
 
 
 async def start(update, context):
@@ -519,74 +615,79 @@ async def start(update, context):
         if not bot.is_admin(update):
             await update.effective_message.reply_text("🛠 SIN DISTRICT sedang maintenance.")
             return
-    await show_home(update, context)
+    await show_shop_menu(update, context)
 
 
-async def _show_cart(query, context):
-    cart = context.user_data.get(CART_KEY, {})
-    if not cart:
-        await query.edit_message_text("Keranjang masih kosong.", reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("LIST VIP", callback_data="district:list:0")],
-            [InlineKeyboardButton("MENU UTAMA", callback_data="district:home")],
-        ]))
-        return
-    products = [get_product(pid) for pid in cart]
-    lines = []
-    subtotal = 0
-    for p in products:
-        if not p:
-            continue
-        qty = int(cart[str(p["product_id"])])
-        subtotal += p["price"] * qty
-        lines.append(f"• {html.escape(p['name'])} × {qty} — Rp{p['price'] * qty:,}")
-    kb = []
-    for p in products:
-        if p:
-            pid = p["product_id"]
-            kb.append([InlineKeyboardButton(f"− {p['name']}", callback_data=f"district:remove:{pid}"),
-                       InlineKeyboardButton(f"+ {p['name']}", callback_data=f"district:buy:{pid}")])
-    kb.extend([
-        [InlineKeyboardButton("LANJUT CHECKOUT", callback_data="district:checkout")],
-        [InlineKeyboardButton("KOSONGKAN PILIHAN", callback_data="district:clear"),
-         InlineKeyboardButton("KEMBALI", callback_data="district:list:0")],
+async def _render_listvip(query, user_id):
+    products = _catalog_products()
+    selected, chosen_products, total = _cart_totals(user_id, "listvip")
+    text = _catalog_text("LIST VIP — KATALOG PRODUK", products, selected, total)
+    await _edit_message(query, text, _listvip_keyboard(products, selected))
+
+
+async def _render_bulk(query, user_id):
+    products = _catalog_products()
+    selected, chosen_products, total = _cart_totals(user_id, "bulk")
+    text = _catalog_text("BORONG VIP — PILIH PRODUK", products, selected, total)
+    await _edit_message(query, text, _bulk_keyboard(products, selected))
+
+
+def _checkout_keyboard(mode):
+    back = "listvip:back" if mode == "listvip" else "bulk:back"
+    return InlineKeyboardMarkup([
+        [_button("LANJUT CHECKOUT", f"{mode}:checkout", "success")],
+        [_button("KEMBALI KE KATALOG", back)],
     ])
-    await query.edit_message_text(
-        "<b>BORONG VIP — KERANJANG</b>\n\n" + "\n".join(lines) +
-        f"\n\nSubtotal: <b>Rp{subtotal:,}</b>\nTotal sementara: <b>Rp{subtotal:,}</b>",
-        reply_markup=InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML,
-    )
 
 
-async def _checkout(query, context):
+async def _show_cart(query, user_id, mode):
+    cart, products, total = _cart_totals(user_id, mode)
+    if not products:
+        text = "Keranjang masih kosong. Pilih minimal satu produk."
+    else:
+        title = "KERANJANG LIST VIP" if mode == "listvip" else "BORONG VIP — PILIHAN KAMU"
+        lines = [f"<b>{title}</b>", ""]
+        lines.extend(
+            f"• {html.escape(p['name'])} × 1 — Rp{p['price']:,}"
+            for p in products
+        )
+        lines.extend(["", f"<b>Total: Rp{total:,}</b>"])
+        text = "\n".join(lines)
+    await _edit_message(query, text, _checkout_keyboard(mode))
+
+
+async def _checkout(query, context, mode="bulk"):
+    user_id = query.from_user.id
+    cart = get_cart_items(user_id, mode)
+    if not cart:
+        await query.answer("Pilih minimal satu produk sebelum checkout.", show_alert=True)
+        return
     order = None
     invoice = None
-    cart = context.user_data.get(CART_KEY, {})
-    if not cart:
-        await query.answer("Keranjang kosong.", show_alert=True)
-        return
     voucher = context.user_data.get("district_voucher")
     try:
-        order = create_order(query.from_user.id, cart, voucher)
+        # create_order re-reads current prices, active state and stock in one DB transaction.
+        order = create_order(user_id, cart, voucher)
         gateway = get_gateway()
-        mode = os.getenv("KIPAY_MODE", "").strip().lower()
-        if mode not in {"sandbox", "production"}:
+        payment_mode = os.getenv("KIPAY_MODE", "").strip().lower()
+        if payment_mode not in {"sandbox", "production"}:
             raise KipayError("KIPAY_MODE harus diatur eksplisit ke sandbox atau production.")
         invoice = await gateway.create_transaction(order["total"], order["order_ref"])
-        if mode == "sandbox" and (
+        if payment_mode == "sandbox" and (
             str(invoice.get("mode", "")).lower() != "sandbox"
             or not str(invoice.get("trx_id", "")).startswith("SBX-")
         ):
             raise KipayError("Gateway tidak mengembalikan transaksi sandbox yang valid.")
-        if mode == "production" and (
+        if payment_mode == "production" and (
             str(invoice.get("mode", "")).lower() == "sandbox"
             or str(invoice.get("trx_id", "")).startswith("SBX-")
         ):
-            raise KipayError("Transaksi sandbox ditolak karena KIPAY_MODE=production. Periksa kredensial gateway.")
+            raise KipayError("Transaksi sandbox ditolak karena KIPAY_MODE=production.")
         if int(invoice.get("amount") or 0) < order["total"]:
             raise KipayError("Nominal invoice lebih kecil dari total order.")
         attach_payment(order["order_ref"], invoice)
         qr = await gateway.get_qr_png(invoice["trx_id"])
-        context.user_data[CART_KEY] = {}
+        clear_cart(user_id, mode)
         context.user_data.pop("district_voucher", None)
         expires = invoice.get("expires_at") or "-"
         caption = (
@@ -595,42 +696,56 @@ async def _checkout(query, context):
             f"Subtotal: Rp{order['subtotal']:,}\nDiskon: Rp{order['discount']:,}\n"
             f"<b>Total bayar: Rp{int(invoice['amount']):,}</b>\n"
             f"Status: MENUNGGU PEMBAYARAN\nKedaluwarsa: {html.escape(str(expires))}\n\n"
-            "Setelah pembayaran terverifikasi, akses akan dikirim otomatis. "
-            "Gunakan tombol Cek Status untuk memantau pesanan."
+            "Setelah pembayaran terverifikasi, akses akan dikirim otomatis."
         )
         from io import BytesIO
         photo = BytesIO(qr)
         photo.name = "sin-district-qris.png"
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🔄 CEK STATUS ORDER", callback_data=f"district:track:{order['order_ref']}")],
-            [InlineKeyboardButton("❌ BATALKAN PESANAN", callback_data=f"district:cancel:{order['order_ref']}")],
+            [_button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary")],
+            [_button("BATALKAN PESANAN", f"district:cancel:{order['order_ref']}", "danger")],
+            [_button("MENU TOKO", "district:menu")],
         ])
-        await query.message.reply_photo(photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=kb)
-        await query.edit_message_text(f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.", parse_mode=ParseMode.HTML)
+        await query.message.reply_photo(
+            photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=kb
+        )
+        await query.edit_message_text(
+            f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
+            parse_mode=ParseMode.HTML,
+        )
     except (ValueError, KipayError, TelegramError) as exc:
         if order and invoice is None:
             mark_payment_failed(order["order_ref"], str(exc))
         logger.exception("District checkout failed")
         if order and invoice is not None:
-            await _notify_admins(context.application, f"QR image gagal dikirim untuk order {order['order_ref']} (trx {invoice.get('trx_id', '-')}). Periksa KiPay sebelum pelanggan membuat order baru.")
+            await _notify_admins(
+                context.application,
+                f"QR image gagal dikirim untuk order {order['order_ref']} (trx {invoice.get('trx_id', '-')}). Periksa KiPay sebelum pelanggan membuat order baru."
+            )
             message = (
                 f"Invoice <code>{order['order_ref']}</code> sudah dibuat, tetapi gambar QRIS gagal dimuat. "
                 "Jangan membuat pembayaran kedua. Hubungi Help Center dan sertakan ID pesanan."
             )
         else:
             message = (
-                "❌ Checkout belum berhasil dibuat. Stok yang sempat dicadangkan sudah dilepas.\n"
+                "Checkout belum berhasil dibuat. Stok yang sempat dicadangkan sudah dilepas.\n"
                 f"Detail: {html.escape(str(exc))[:250]}"
             )
-        await query.edit_message_text(
-            message,
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("KEMBALI KE KERANJANG", callback_data="district:cart")]]),
-            parse_mode=ParseMode.HTML,
+        await _edit_message(
+            query, message,
+            InlineKeyboardMarkup([[_button("KEMBALI KE KERANJANG", f"{mode}:back")]])
         )
 
 
 async def callback(update, context):
     q = update.callback_query
+    if not q or not q.data:
+        return
+    # Inline keyboards are intended for the private bot chat. Reject forwarded
+    # keyboards so another account cannot mutate the original owner's cart.
+    if not q.message or q.message.chat_id != q.from_user.id:
+        await q.answer("Menu ini hanya dapat digunakan oleh pemilik chat.", show_alert=True)
+        return
     user = db.get_user(q.from_user.id)
     if user and user.get("is_banned"):
         await q.answer("Akun diblokir.", show_alert=True)
@@ -640,104 +755,83 @@ async def callback(update, context):
         if not bot.is_admin(update):
             await q.answer("SIN DISTRICT sedang maintenance.", show_alert=True)
             return
-    data = q.data.split(":")
     await q.answer()
-    action = data[1] if len(data) > 1 else ""
-    if action == "home":
-        await show_home(update, context, True)
-    elif action == "list":
-        products = list_products(limit=12)
-        if not products:
-            await q.edit_message_text("Katalog belum tersedia. Silakan kembali lagi nanti.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
+    parts = q.data.split(":")
+    namespace = parts[0]
+    action = parts[1] if len(parts) > 1 else ""
+
+    if namespace == "district":
+        if action == "menu":
+            await show_shop_menu(update, context, True)
+        elif action == "listvip":
+            context.user_data["district_cart_mode"] = "listvip"
+            await _render_listvip(q, q.from_user.id)
+        elif action == "bulk_vip":
+            context.user_data["district_cart_mode"] = "bulk"
+            await _render_bulk(q, q.from_user.id)
+        elif action == "history":
+            rows = list_user_orders(q.from_user.id)
+            kb = [[_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}")] for r in rows]
+            kb.append([_button("MENU TOKO", "district:menu")])
+            await _edit_message(q, "<b>RIWAYAT ORDER</b>\nPilih pesanan untuk melihat progres.", InlineKeyboardMarkup(kb))
+        elif action == "help":
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("HUBUNGI ADMIN", url="https://t.me/sinserviceorder", style="danger")],
+                [_button("KEMBALI KE TOKO", "district:menu")],
+            ])
+            await _edit_message(q, "HELP / CUSTOMER SERVICE\nHubungi admin jika mengalami masalah katalog, checkout, pembayaran, atau pengiriman akses.", kb, parse_mode=None)
+        elif action == "track" and len(parts) == 3:
+            order = get_order(parts[2], q.from_user.id)
+            if not order:
+                await q.answer("Pesanan tidak ditemukan.", show_alert=True)
+                return
+            try:
+                order = await refresh_order_payment(context.application, parts[2])
+            except (KipayError, TelegramError, ValueError):
+                logger.exception("Could not refresh District order %s", parts[2])
+                order = get_order(parts[2], q.from_user.id)
+            kb = InlineKeyboardMarkup([
+                [_button("REFRESH STATUS", f"district:track:{parts[2]}", "primary")],
+                [_button("MENU TOKO", "district:menu")],
+            ])
+            await _edit_message(q, format_order(order), kb)
+        elif action == "cancel" and len(parts) == 3:
+            ok = cancel_order(parts[2], q.from_user.id)
+            await _edit_message(q, "Pesanan dibatalkan." if ok else "Pesanan tidak dapat dibatalkan pada status saat ini.", _main_keyboard(), parse_mode=None)
         else:
-            await q.edit_message_text("<b>LIST VIP — KATALOG PRODUK</b>\nPilih produk untuk melihat detail.", reply_markup=_catalog_keyboard(products), parse_mode=ParseMode.HTML)
-    elif action == "stock":
-        products = list_products(limit=12)
-        lines = [f"• {html.escape(p['name'])}: {'Tersedia' if p['stock'] == -1 else p['stock']}" for p in products]
-        await q.edit_message_text("<b>STOK PRODUK</b>\n" + ("\n".join(lines) or "Belum ada produk."), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]), parse_mode=ParseMode.HTML)
-    elif action == "product":
-        p = get_product(int(data[2]))
-        if not p or not p["active"]:
-            await q.edit_message_text("Produk tidak tersedia.")
-            return
-        stock = "Unlimited" if p["stock"] == -1 else str(p["stock"])
-        await q.edit_message_text(
-            f"<b>{html.escape(p['name'])}</b>\n\n{html.escape(p['description'])}\n\n"
-            f"Harga: <b>Rp{p['price']:,}</b>\nStok: <b>{stock}</b>\nTerjual: {p['sold_count']}x",
-            reply_markup=_detail_keyboard(p["product_id"]), parse_mode=ParseMode.HTML,
-        )
-    elif action == "buy":
-        pid = str(int(data[2]))
-        p = get_product(pid)
-        if not p or not p["active"] or (p["stock"] == 0):
-            await q.answer("Produk sedang tidak tersedia.", show_alert=True)
-            return
-        cart = context.user_data.setdefault(CART_KEY, {})
-        cart[pid] = min(20, int(cart.get(pid, 0)) + 1)
-        await _show_cart(q, context)
-    elif action == "bulk":
-        products = list_products(limit=12)
-        if not products:
-            await q.edit_message_text("Katalog belum tersedia.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
-            return
-        rows = [[InlineKeyboardButton(f"➕ {p['name']} — Rp{p['price']:,}", callback_data=f"district:buy:{p['product_id']}")] for p in products]
-        rows.append([InlineKeyboardButton("LANJUT CHECKOUT", callback_data="district:cart")])
-        rows.append([InlineKeyboardButton("KOSONGKAN PILIHAN", callback_data="district:clear")])
-        rows.append([InlineKeyboardButton("MENU UTAMA", callback_data="district:home")])
-        await q.edit_message_text("<b>BORONG VIP</b>\nPilih satu atau beberapa produk, lalu lanjut checkout.", reply_markup=InlineKeyboardMarkup(rows), parse_mode=ParseMode.HTML)
-    elif action == "cart":
-        await _show_cart(q, context)
-    elif action == "remove":
-        pid = str(int(data[2]))
-        cart = context.user_data.get(CART_KEY, {})
-        if pid in cart:
-            cart[pid] -= 1
-            if cart[pid] <= 0:
-                del cart[pid]
-        await _show_cart(q, context)
-    elif action == "clear":
-        context.user_data[CART_KEY] = {}
-        context.user_data.pop("district_voucher", None)
-        await q.edit_message_text("Pilihan keranjang dikosongkan.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("LIST VIP", callback_data="district:list:0")], [InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
-    elif action == "checkout":
-        await _checkout(q, context)
-    elif action == "track":
-        order = get_order(data[2], q.from_user.id)
-        if not order:
-            await q.answer("Pesanan tidak ditemukan.", show_alert=True)
-            return
-        try:
-            order = await refresh_order_payment(context.application, data[2])
-        except (KipayError, TelegramError, ValueError):
-            logger.exception("Could not refresh District order %s", data[2])
-            order = get_order(data[2], q.from_user.id)
-        kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🔄 REFRESH STATUS", callback_data=f"district:track:{data[2]}")],
-            [InlineKeyboardButton("MENU UTAMA", callback_data="district:home")],
-        ])
-        rendered = format_order(order)
-        if q.message.photo:
-            await q.edit_message_caption(caption=rendered, reply_markup=kb, parse_mode=ParseMode.HTML)
+            await q.answer("Aksi tidak dikenal.", show_alert=True)
+
+    elif namespace == "listvip":
+        if action == "select" and len(parts) == 3 and parts[2].isdigit():
+            ok, message = toggle_cart_item(q.from_user.id, "listvip", int(parts[2]))
+            if not ok and message == "Produk tidak tersedia.":
+                await q.answer(message, show_alert=True)
+                return
+            if message.startswith("Produk sudah"):
+                await q.answer(message, show_alert=True)
+                return
+            await _render_listvip(q, q.from_user.id)
+        elif action == "checkout":
+            await _checkout(q, context, "listvip")
+        elif action == "back":
+            await show_shop_menu(update, context, True)
         else:
-            await q.edit_message_text(rendered, reply_markup=kb, parse_mode=ParseMode.HTML)
-    elif action == "cancel":
-        ok = cancel_order(data[2], q.from_user.id)
-        await q.edit_message_text("Pesanan dibatalkan." if ok else "Pesanan tidak dapat dibatalkan pada status saat ini.")
-    elif action == "history":
-        rows = list_user_orders(q.from_user.id)
-        kb = [[InlineKeyboardButton(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", callback_data=f"district:track:{r['order_ref']}")] for r in rows]
-        kb.append([InlineKeyboardButton("MENU UTAMA", callback_data="district:home")])
-        await q.edit_message_text("<b>RIWAYAT ORDER</b>\nPilih pesanan untuk melihat progres.", reply_markup=InlineKeyboardMarkup(kb), parse_mode=ParseMode.HTML)
-    elif action == "howto":
-        await q.edit_message_text("1. Pilih List VIP.\n2. Buka detail produk.\n3. Tekan BELI atau gunakan BORONG VIP.\n4. Checkout dan bayar QRIS sebelum invoice kedaluwarsa.\n5. Pantau progres melalui Cek Status Order.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
-    elif action == "about":
-        await q.edit_message_text("SIN DISTRICT adalah toko akses digital Telegram. Produk dan stok mengikuti informasi yang ditampilkan pada katalog.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
-    elif action == "info":
-        await q.edit_message_text("INFORMATION\nPembayaran hanya dianggap berhasil setelah verifikasi gateway. Jangan membagikan QRIS atau invite link kepada orang lain. Hubungi Help Center jika status pesanan bermasalah.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
-    elif action == "help":
-        await q.edit_message_text("HELP CENTER\nSilakan hubungi admin melalui @sinserviceorder untuk bantuan transaksi.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("HUBUNGI ADMIN", url="https://t.me/sinserviceorder")], [InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
-    elif action == "fileshare":
-        await q.edit_message_text("FILESHARE tetap tersedia. Kirim foto, video, audio, atau dokumen untuk membuat link berbagi.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
+            await q.answer("Aksi LIST VIP tidak valid.", show_alert=True)
+
+    elif namespace == "bulk":
+        if action == "toggle" and len(parts) == 3 and parts[2].isdigit():
+            toggle_cart_item(q.from_user.id, "bulk", int(parts[2]))
+            await _render_bulk(q, q.from_user.id)
+        elif action == "clear":
+            clear_cart(q.from_user.id, "bulk")
+            context.user_data.pop("district_voucher", None)
+            await _render_bulk(q, q.from_user.id)
+        elif action == "checkout":
+            await _checkout(q, context, "bulk")
+        elif action == "back":
+            await show_shop_menu(update, context, True)
+        else:
+            await q.answer("Aksi BORONG VIP tidak valid.", show_alert=True)
 
 
 def _claim_delivery(order_ref):
@@ -942,10 +1036,16 @@ async def use_voucher(update, context):
     if not code:
         await update.effective_message.reply_text("Format: /voucher <KODE>")
         return
-    cart = context.user_data.get(CART_KEY, {})
+    mode = context.user_data.get("district_cart_mode", "bulk")
+    cart = get_cart_items(update.effective_user.id, mode)
     if not cart:
-        await update.effective_message.reply_text("Masukkan produk ke keranjang terlebih dahulu.")
+        other_mode = "listvip" if mode == "bulk" else "bulk"
+        cart = get_cart_items(update.effective_user.id, other_mode)
+        mode = other_mode
+    if not cart:
+        await update.effective_message.reply_text("Pilih produk di LIST VIP atau BORONG VIP terlebih dahulu.")
         return
+    context.user_data["district_cart_mode"] = mode
     try:
         with db.connection() as conn:
             subtotal = sum((get_product(pid) or {}).get("price", 0) * qty for pid, qty in cart.items())
@@ -1014,4 +1114,4 @@ def register(app):
     app.add_handler(CommandHandler("district_voucher", voucher_command))
     app.add_handler(CommandHandler("district_retry", retry_delivery))
     app.add_handler(CommandHandler("district_testimonial", admin_testimonial))
-    app.add_handler(CallbackQueryHandler(callback, pattern=r"^district:"))
+    app.add_handler(CallbackQueryHandler(callback, pattern=r"^(?:district|listvip|bulk):"))
