@@ -5,6 +5,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from telegram.error import TimedOut
+
 import sin_fileshare_db as db
 import sin_district
 from payment import store as payment_store
@@ -173,6 +175,15 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
             [order["order_ref"]],
         )
         self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        send.assert_awaited_once()
+
+    async def test_ambiguous_telegram_timeout_is_not_retried_to_avoid_duplicate(self):
+        order = self._paid_order()
+        send = AsyncMock(side_effect=TimedOut("request timed out"))
+        app = self._application(send)
+        self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(testimonials.get_publication(order["order_ref"])["status"], "UNKNOWN")
+        self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
         send.assert_awaited_once()
 
 
