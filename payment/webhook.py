@@ -102,9 +102,21 @@ async def webhook_handler(request):
                             _application,
                             f"⚠️ Pembayaran masuk setelah order {local_order['order_ref']} berstatus {district_order['status']}. Perlu pemeriksaan manual."
                         )
-                elif district_order["status"] != "completed":
-                    sin_district.mark_paid(local_order["order_ref"])
-                    await sin_district.deliver_paid_order(_application, local_order["order_ref"])
+                else:
+                    # Payment is already gateway-verified and persisted as PAID.
+                    # Testimonial failures are isolated so product delivery continues.
+                    if district_order["status"] != "completed":
+                        sin_district.mark_paid(local_order["order_ref"])
+                    try:
+                        from payment.testimonials import publish_testimonial
+                        await publish_testimonial(_application, local_order["order_ref"])
+                    except Exception:
+                        logger.exception(
+                            "SIN DISTRICT testimonial publication failed for %s",
+                            local_order["order_ref"],
+                        )
+                    if district_order["status"] != "completed":
+                        await sin_district.deliver_paid_order(_application, local_order["order_ref"])
             elif district_order and verified_status == "expired" and changed:
                 sin_district.mark_expired(local_order["order_ref"])
         except Exception:
