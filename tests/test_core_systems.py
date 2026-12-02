@@ -87,8 +87,8 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         )
         context = SimpleNamespace(args=["b_locked-token"], user_data={})
         channel = {"chat_id": "-10099", "title": "Required", "join_url": "https://t.me/required"}
-        with patch.object(appbot.storage, "list_required_channels", return_value=[channel]), \\
-             patch.object(appbot, "check_all_subscriptions", new=AsyncMock(return_value=[(channel, False)])), \\
+        with patch.object(appbot.storage, "list_required_channels", return_value=[channel]), \
+             patch.object(appbot, "check_all_subscriptions", new=AsyncMock(return_value=[(channel, False)])), \
              patch.object(appbot.storage, "get_batch_by_token") as get_batch:
             await appbot.start(update, context)
         get_batch.assert_not_called()
