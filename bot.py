@@ -271,7 +271,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     failed += 1
                     failed_names.append(item.get("file_name") or item["code"])
                     logger.exception("Batch item failed: %s", item["code"])
-            failure_note = "\\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
+            failure_note = "\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
             await update.message.reply_text(f"✅ Batch selesai. Berhasil: {delivered}; gagal: {failed}." + failure_note)
             return
         context.user_data.pop("pending_file_code", None)
@@ -422,7 +422,7 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
                 failed += 1
                 failed_names.append(item.get("file_name") or item["code"])
                 logger.exception("Batch delivery after subscription failed")
-        failure_note = "\\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
+        failure_note = "\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
         await query.edit_message_text(f"✅ Batch selesai. Berhasil: {ok}; gagal: {failed}." + failure_note)
         return
 
