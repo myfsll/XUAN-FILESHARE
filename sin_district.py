@@ -455,6 +455,8 @@ async def _show_cart(query, context):
 
 
 async def _checkout(query, context):
+    order = None
+    invoice = None
     cart = context.user_data.get(CART_KEY, {})
     if not cart:
         await query.answer("Keranjang kosong.", show_alert=True)
@@ -498,12 +500,22 @@ async def _checkout(query, context):
         await query.message.reply_photo(photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=kb)
         await query.edit_message_text(f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.", parse_mode=ParseMode.HTML)
     except (ValueError, KipayError, TelegramError) as exc:
-        if order:
+        if order and invoice is None:
             mark_payment_failed(order["order_ref"], str(exc))
         logger.exception("District checkout failed")
+        if order and invoice is not None:
+            await _notify_admins(context.application, f"QR image gagal dikirim untuk order {order['order_ref']} (trx {invoice.get('trx_id', '-')}). Periksa KiPay sebelum pelanggan membuat order baru.")
+            message = (
+                f"Invoice <code>{order['order_ref']}</code> sudah dibuat, tetapi gambar QRIS gagal dimuat. "
+                "Jangan membuat pembayaran kedua. Hubungi Help Center dan sertakan ID pesanan."
+            )
+        else:
+            message = (
+                "❌ Checkout belum berhasil dibuat. Stok yang sempat dicadangkan sudah dilepas.\n"
+                f"Detail: {html.escape(str(exc))[:250]}"
+            )
         await query.edit_message_text(
-            "❌ Checkout belum berhasil dibuat. Tidak ada akses produk yang dikirim.\n"
-            f"Detail: {html.escape(str(exc))[:250]}",
+            message,
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("KEMBALI KE KERANJANG", callback_data="district:cart")]]),
             parse_mode=ParseMode.HTML,
         )
@@ -517,13 +529,13 @@ async def callback(update, context):
     if action == "home":
         await show_home(update, context, True)
     elif action == "list":
-        products = list_products()
+        products = list_products(limit=12)
         if not products:
             await q.edit_message_text("Katalog belum tersedia. Silakan kembali lagi nanti.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
         else:
             await q.edit_message_text("<b>LIST VIP — KATALOG PRODUK</b>\nPilih produk untuk melihat detail.", reply_markup=_catalog_keyboard(products), parse_mode=ParseMode.HTML)
     elif action == "stock":
-        products = list_products()
+        products = list_products(limit=12)
         lines = [f"• {html.escape(p['name'])}: {'Tersedia' if p['stock'] == -1 else p['stock']}" for p in products]
         await q.edit_message_text("<b>STOK PRODUK</b>\n" + ("\n".join(lines) or "Belum ada produk."), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]), parse_mode=ParseMode.HTML)
     elif action == "product":
@@ -547,7 +559,7 @@ async def callback(update, context):
         cart[pid] = min(20, int(cart.get(pid, 0)) + 1)
         await _show_cart(q, context)
     elif action == "bulk":
-        products = list_products()
+        products = list_products(limit=12)
         if not products:
             await q.edit_message_text("Katalog belum tersedia.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
             return
@@ -719,7 +731,8 @@ async def admin_stock(update, context):
     import bot
     if not bot.is_admin(update):
         return
-    if len(context.args) != 2 or not all(x.lstrip("-").isdigit() for x in context.args):
+    if (len(context.args) != 2 or not context.args[0].isdigit()
+            or not context.args[1].lstrip("-").isdigit() or int(context.args[1]) < -1):
         await update.effective_message.reply_text("Format: /district_stock <PRODUCT_ID> <STOK|-1>")
         return
     ok = set_stock(int(context.args[0]), int(context.args[1]))
