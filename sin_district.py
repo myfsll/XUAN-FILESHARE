@@ -323,6 +323,41 @@ def mark_paid(order_ref):
         return True
 
 
+async def refresh_order_payment(application, order_ref):
+    """Refresh an order from KiPay before rendering its progress tracker."""
+    order = get_order(order_ref)
+    if not order:
+        return None
+    payment = payment_store.get_payment_by_ref(order_ref)
+    if not payment:
+        return order
+    response = await get_gateway().get_transaction(payment["trx_id"])
+    latest = response.get("transaction") if isinstance(response, dict) else None
+    if not isinstance(latest, dict):
+        latest = response
+    if not isinstance(latest, dict):
+        raise KipayError("Respons status KiPay tidak valid.")
+    if int(latest.get("amount") or 0) != int(payment["amount"]):
+        raise KipayError("Nominal transaksi tidak cocok; status pesanan tidak diubah.")
+    status = str(latest.get("status") or "").lower()
+    if status not in {"pending", "paid", "expired"}:
+        raise KipayError("Status transaksi dari KiPay tidak dikenali.")
+    changed = payment_store.update_payment_status(payment["trx_id"], latest)
+    if status == "paid":
+        if order["status"] in {"cancelled", "expired"}:
+            if changed:
+                await _notify_admins(
+                    application,
+                    f"⚠️ Pembayaran terlambat untuk order {order_ref} yang berstatus {order['status']}. Perlu pemeriksaan manual."
+                )
+        elif order["status"] != "completed":
+            mark_paid(order_ref)
+            await deliver_paid_order(application, order_ref)
+    elif status == "expired" and changed:
+        mark_expired(order_ref)
+    return get_order(order_ref)
+
+
 def _set_order_status(order_ref, status, note=""):
     with db.connection() as conn:
         conn.execute(
@@ -646,8 +681,21 @@ async def callback(update, context):
         if not order:
             await q.answer("Pesanan tidak ditemukan.", show_alert=True)
             return
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔄 REFRESH STATUS", callback_data=f"district:track:{data[2]}")], [InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]])
-        await q.edit_message_caption(caption=format_order(order), reply_markup=kb, parse_mode=ParseMode.HTML) if q.message.photo else await q.edit_message_text(format_order(order), reply_markup=kb, parse_mode=ParseMode.HTML)
+        try:
+            order = await refresh_order_payment(context.application, data[2])
+        except (KipayError, TelegramError, ValueError):
+            logger.exception("Could not refresh District order %s", data[2])
+            await q.answer("Status gateway belum dapat diperbarui. Ditampilkan status terakhir.", show_alert=True)
+            order = get_order(data[2], q.from_user.id)
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("🔄 REFRESH STATUS", callback_data=f"district:track:{data[2]}")],
+            [InlineKeyboardButton("MENU UTAMA", callback_data="district:home")],
+        ])
+        rendered = format_order(order)
+        if q.message.photo:
+            await q.edit_message_caption(caption=rendered, reply_markup=kb, parse_mode=ParseMode.HTML)
+        else:
+            await q.edit_message_text(rendered, reply_markup=kb, parse_mode=ParseMode.HTML)
     elif action == "cancel":
         ok = cancel_order(data[2], q.from_user.id)
         await q.edit_message_text("Pesanan dibatalkan." if ok else "Pesanan tidak dapat dibatalkan pada status saat ini.")
