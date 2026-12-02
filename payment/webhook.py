@@ -14,6 +14,7 @@ from payment import store
 
 logger = logging.getLogger("sin-kipay-webhook")
 _runner = None
+_application = None
 
 
 def verify_signature(raw_body, headers, secret, now=None, tolerance_seconds=300):
@@ -91,12 +92,20 @@ async def webhook_handler(request):
     latest["event"] = event
     changed = store.update_payment_status(trx_id, latest, delivery_id=delivery_id)
     if changed and verified_status == "paid":
-        logger.info("KiPay sandbox payment verified: trx_id=%s order_ref=%s", trx_id, local_order["order_ref"])
+        logger.info("KiPay payment verified: trx_id=%s order_ref=%s", trx_id, local_order["order_ref"])
+        try:
+            import sin_district
+            if sin_district.get_order(local_order["order_ref"]):
+                sin_district.mark_paid(local_order["order_ref"])
+                await sin_district.deliver_paid_order(_application, local_order["order_ref"])
+        except Exception:
+            logger.exception("SIN DISTRICT paid-order fulfillment failed for %s", local_order["order_ref"])
     return web.json_response({"ok": True, "updated": bool(changed)})
 
 
 async def start_webhook_server(application):
-    global _runner
+    global _runner, _application
+    _application = application
     api_key = os.getenv("KIPAY_API_KEY", "").strip()
     secret = os.getenv("KIPAY_WEBHOOK_SECRET", "").strip()
     if not api_key or not secret:
@@ -114,7 +123,8 @@ async def start_webhook_server(application):
 
 
 async def stop_webhook_server(application):
-    global _runner
+    global _runner, _application
     if _runner is not None:
         await _runner.cleanup()
         _runner = None
+    _application = None
