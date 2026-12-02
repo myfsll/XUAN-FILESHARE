@@ -52,11 +52,29 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         bot.send_document.assert_awaited_once_with(44, "telegram-file-id", caption="sample")
         self.assertNotIn("Halo, selamat datang", message.reply_text.await_args.args[0])
 
+    async def test_direct_file_link_remains_blocked_until_force_subscribe_passes(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        user = SimpleNamespace(first_name="Tester", id=44)
+        update = SimpleNamespace(
+            effective_user=user, effective_message=message,
+            message=message, effective_chat=SimpleNamespace(id=44),
+            callback_query=None,
+        )
+        context = SimpleNamespace(args=["locked-code"], user_data={})
+        channel = {"chat_id": "-10099", "title": "Required", "join_url": "https://t.me/required"}
+        with patch.object(appbot.storage, "list_required_channels", return_value=[channel]), \
+             patch.object(appbot, "check_all_subscriptions", new=AsyncMock(return_value=[(channel, False)])), \
+             patch.object(appbot.storage, "get_file") as get_file:
+            await appbot.start(update, context)
+        get_file.assert_not_called()
+        self.assertIn("AKSES DIBATASI", message.reply_text.await_args.args[0])
+        self.assertEqual(context.user_data["pending_file_code"], "locked-code")
+
     async def test_admin_help_denies_non_admin(self):
         message = SimpleNamespace(reply_text=AsyncMock())
         update = SimpleNamespace(effective_user=SimpleNamespace(id=999), effective_message=message)
         context = SimpleNamespace()
-        with unittest.mock.patch.object(appbot, "ADMIN_IDS", {123}):
+        with patch.object(appbot, "ADMIN_IDS", {123}):
             await appbot.admin_help(update, context)
         self.assertIn("hanya tersedia untuk admin", message.reply_text.await_args.args[0])
 
