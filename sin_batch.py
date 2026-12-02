@@ -33,14 +33,14 @@ async def begin(update, context, gate):
     context.user_data["sin_batch_upload"] = {"codes": [], "created": asyncio.get_running_loop().time()}
     await update.effective_message.reply_text("📦 Mode batch aktif. Kirim file satu per satu, lalu tekan FINISH UPLOAD.", reply_markup=upload_keyboard())
 
-async def capture(update, context, bot, gate):
+async def capture(update, context, bot, gate, storage_channel_id):
     session = context.user_data.get("sin_batch_upload")
     if not session: return False
     if not await gate(update, context): return True
     msg = update.effective_message
     status = await msg.reply_text("⏳ Menyimpan file batch...")
     try:
-        forwarded = await msg.forward(chat_id=bot.storage_channel_id)
+        forwarded = await msg.forward(chat_id=storage_channel_id)
         if forwarded.photo: file_id, kind = forwarded.photo[-1].file_id, "photo"
         elif forwarded.video: file_id, kind = forwarded.video.file_id, "video"
         elif forwarded.audio: file_id, kind = forwarded.audio.file_id, "audio"
@@ -95,7 +95,6 @@ async def deliver_batch(bot, context, chat_id, batch, user_id):
         try:
             sent = await deliver_file(bot, chat_id, item)
             db.record_delivery(user_id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
-            asyncio.create_task(context.application.create_task if False else asyncio.sleep(0))
             ok += 1
         except TelegramError:
             db.record_delivery(user_id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
