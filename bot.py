@@ -131,6 +131,15 @@ async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         except TelegramError:
             logger.exception("Could not refresh Force Subscribe keyboard")
         if missing:
+            # Keep the Force Subscribe page in sync with the latest per-channel result.
+            try:
+                await update.callback_query.edit_message_text(
+                    text=subscription_message(results),
+                    reply_markup=subscription_keyboard(results),
+                    parse_mode=ParseMode.HTML,
+                )
+            except TelegramError:
+                logger.exception("Could not refresh Force Subscribe status text")
             if unavailable:
                 alert = "Status beberapa channel gagal diperiksa. Coba lagi sebentar."
             else:
