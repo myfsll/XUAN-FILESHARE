@@ -80,8 +80,12 @@ def init_db():
             mode TEXT NOT NULL CHECK(mode IN ('listvip','bulk')),
             product_id INTEGER NOT NULL REFERENCES district_products(product_id),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(user_id, mode, product_id)
         )""")
+        cart_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_cart_items)")}
+        if "updated_at" not in cart_columns:
+            conn.execute("ALTER TABLE district_cart_items ADD COLUMN updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP")
 
 
 def _event(conn, order_ref, status, note=""):
@@ -127,6 +131,7 @@ def get_cart_items(user_id, mode):
                JOIN district_products p ON p.product_id=c.product_id
                WHERE c.user_id=? AND c.mode=? AND p.active=1
                  AND (p.stock=-1 OR p.stock>0)
+                 AND datetime(c.updated_at) >= datetime('now','-7 days')
                ORDER BY c.created_at,c.product_id""",
             (int(user_id), mode),
         ).fetchall()
@@ -151,6 +156,10 @@ def toggle_cart_item(user_id, mode, product_id):
                     (int(user_id), mode, int(product_id)),
                 )
                 return False, "Pilihan produk dibatalkan."
+            conn.execute(
+                "UPDATE district_cart_items SET updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND mode=? AND product_id=?",
+                (int(user_id), mode, int(product_id)),
+            )
             return True, "Produk sudah ada di keranjang LIST VIP."
         conn.execute(
             "INSERT INTO district_cart_items(user_id,mode,product_id) VALUES(?,?,?)",
@@ -545,7 +554,16 @@ def _catalog_text(title, products, selected, total):
                 f"• <b>{html.escape(p['name'])}</b> — Rp{p['price']:,} ({stock})"
                 + (f"\n  {desc}" if desc else "")
             )
-    lines.extend(["", f"Produk dipilih: {len(selected)}", f"<b>Total: Rp{total:,}</b>"])
+    selected_products = [p for p in products if str(p["product_id"]) in selected]
+    lines.extend(["", "<b>PILIHAN KAMU</b>"])
+    if selected_products:
+        lines.extend(
+            f"• {html.escape(p['name'])} × 1 — Rp{p['price']:,}"
+            for p in selected_products
+        )
+    else:
+        lines.append("Belum ada produk dipilih.")
+    lines.extend(["", f"Produk dipilih: {len(selected_products)}", f"<b>Total: Rp{total:,}</b>"])
     return "\n".join(lines)
 
 
@@ -691,9 +709,10 @@ async def _checkout(query, context, mode="bulk"):
         if int(invoice.get("amount") or 0) < order["total"]:
             raise KipayError("Nominal invoice lebih kecil dari total order.")
         attach_payment(order["order_ref"], invoice)
-        qr = await gateway.get_qr_png(invoice["trx_id"])
+        # Once the invoice exists, prevent a second checkout even if QR retrieval fails.
         clear_cart(user_id, mode)
         context.user_data.pop("district_voucher", None)
+        qr = await gateway.get_qr_png(invoice["trx_id"])
         expires = invoice.get("expires_at") or "-"
         caption = (
             f"<b>SIN DISTRICT — QRIS INVOICE</b>\n"
@@ -788,7 +807,7 @@ async def callback(update, context):
         elif action == "track" and len(parts) == 3:
             order = get_order(parts[2], q.from_user.id)
             if not order:
-                await q.answer("Pesanan tidak ditemukan.", show_alert=True)
+                await _edit_message(q, "Pesanan tidak ditemukan.", _main_keyboard(), parse_mode=None)
                 return
             try:
                 order = await refresh_order_payment(context.application, parts[2])
@@ -810,7 +829,7 @@ async def callback(update, context):
         if action == "select" and len(parts) == 3 and parts[2].isdigit():
             ok, message = toggle_cart_item(q.from_user.id, "listvip", int(parts[2]))
             if not ok and message == "Produk tidak tersedia.":
-                await q.answer(message, show_alert=True)
+                await _render_listvip(q, q.from_user.id)
                 return
             # Repeated taps are idempotent: the DB uniqueness constraint keeps
             # one row per user/mode/product and the UI simply stays selected.
