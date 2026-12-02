@@ -780,6 +780,42 @@ async def use_voucher(update, context):
         await update.effective_message.reply_text(str(exc))
 
 
+def format_testimonial(order_ref):
+    with db.connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM district_testimonials WHERE order_ref=?", (str(order_ref),)
+        ).fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    buyer_id = str(item["user_id"])
+    masked_id = ("*" * max(0, len(buyer_id) - 4)) + buyer_id[-4:]
+    return (
+        "<b>🔔 TESTIMONI TRANSAKSI — SIN DISTRICT</b>\\n"
+        f"Tanggal: {html.escape(item['created_at'])}\\n"
+        f"Buyer: {html.escape(item['buyer_name'] or 'Customer')}\\n"
+        f"ID Buyer: <code>{masked_id}</code>\\n"
+        f"Username: @{html.escape(item['username'] or '-')}\\n"
+        f"VIP: {html.escape(item['product_summary'])}\\n"
+        f"Jumlah: {item['quantity']}\\n"
+        f"UUID Order: <code>{html.escape(item['order_ref'])}</code>"
+    )
+
+
+async def admin_testimonial(update, context):
+    import bot
+    if not bot.is_admin(update):
+        return
+    if not context.args:
+        await update.effective_message.reply_text("Format: /district_testimonial <ORDER_REF>")
+        return
+    result = format_testimonial(context.args[0])
+    if not result:
+        await update.effective_message.reply_text("Testimoni belum tersedia. Order harus selesai terlebih dahulu.")
+        return
+    await update.effective_message.reply_text(result, parse_mode=ParseMode.HTML)
+
+
 async def history_command(update, context):
     rows = list_user_orders(update.effective_user.id)
     if not rows:
@@ -801,4 +837,5 @@ def register(app):
     app.add_handler(CommandHandler("district_order", admin_order))
     app.add_handler(CommandHandler("district_voucher", voucher_command))
     app.add_handler(CommandHandler("district_retry", retry_delivery))
+    app.add_handler(CommandHandler("district_testimonial", admin_testimonial))
     app.add_handler(CallbackQueryHandler(callback, pattern=r"^district:"))
