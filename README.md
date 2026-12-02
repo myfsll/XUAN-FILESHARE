@@ -41,8 +41,8 @@ generate **private & secure shareable links**.
 📤 Upload Photo / Video / Audio / Document  
 🔗 Generate unique secure private links  
 🔒 Store files in private Telegram channel  
-⏳ Auto-delete from user chat (5 minutes)  
-♾️ Unlimited link access (until bot restart)  
+⏳ Auto-delete delivered file from user chat (configurable; default 2 hours)  
+♾️ Reusable links stored persistently in SQLite  
 ⚡ Async & ultra-fast performance  
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -59,16 +59,31 @@ generate **private & secure shareable links**.
    ↓  
 [ USER ] 📥 Receive File  
    ↓  
-⏳ Auto-Delete After 5 Minutes  
+⏳ Auto-Delete After configured duration  
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 ⚙️ CONFIGURATION
 
-BOT_TOKEN    = "YOUR_BOT_TOKEN"  
-BOT_USERNAME = "YourBotUsername"  
-CHANNEL_ID   = -100XXXXXXXXXX  
-DELETE_AFTER = 300  
+Set these environment variables in your hosting panel:
+
+- `BOT_TOKEN`: Telegram bot token (keep private)
+- `BOT_USERNAME`: bot username without `@` (optional; fetched automatically if omitted)
+- `CHANNEL_ID`: numeric ID of the private file-storage channel
+- `DELETE_AFTER`: seconds before deleting the delivered file from the user's chat (default: `7200`)
+- `ADMIN_IDS`: comma-separated Telegram numeric user IDs allowed to manage Force Subscribe
+- `SIN_DB_PATH`: optional SQLite path (default: `data/sin_fileshare.sqlite3`)
+
+The bot must be an administrator in the private storage channel. SQLite stores reusable file-link mappings and required-channel configuration across restarts.
+
+### Force Subscribe admin commands
+
+- `/addchannel <CHAT_ID>` — add or update a required channel; bot must be an admin and be able to create invite links for private channels
+- `/delchannel <CHAT_ID>` — remove a required channel
+- `/channels` — list required channels
+- `/testchannels` — test bot access and administrator status
+
+Users must join every configured channel before using /start deep links or uploading files. API verification errors fail closed.
 
 ⚠️ Never expose your bot token in public repositories
 
