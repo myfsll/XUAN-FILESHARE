@@ -1467,4 +1467,6 @@ def register(app):
     app.add_handler(CommandHandler("district_voucher", voucher_command))
     app.add_handler(CommandHandler("district_retry", retry_delivery))
     app.add_handler(CommandHandler("district_testimonial", admin_testimonial))
+    from payment import testimonials
+    testimonials.register(app)
     app.add_handler(CallbackQueryHandler(callback, pattern=r"^(?:district|listvip|bulk):"))
