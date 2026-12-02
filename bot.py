@@ -15,7 +15,8 @@ from telegram.ext import (
 )
 
 import sin_fileshare_db as storage
-from payment.kipay import KipayClient, KipayError
+from payment.kipay import KipayError
+from payment.factory import get_gateway
 from payment import store as payment_store
 from payment.webhook import start_webhook_server, stop_webhook_server
 from force_subscribe import (
@@ -475,7 +476,7 @@ async def kipaytest(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Admin-only sandbox smoke test; does not sell or deliver a product."""
     if not is_admin(update):
         return
-    if os.getenv("KIPAY_MODE", "sandbox").lower() != "sandbox":
+    if os.getenv("KIPAY_MODE", "").lower() != "sandbox":
         await update.effective_message.reply_text(
             "⛔ /kipaytest hanya boleh digunakan saat KIPAY_MODE=sandbox."
         )
@@ -490,7 +491,7 @@ async def kipaytest(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     order_ref = "SINTEST-" + secrets.token_hex(5).upper()
     try:
-        client = KipayClient()
+        client = get_gateway()
         result = await client.create_transaction(amount, order_ref)
         if str(result.get("mode", "")).lower() != "sandbox" or not str(result["trx_id"]).startswith("SBX-"):
             await update.effective_message.reply_text(
@@ -532,7 +533,7 @@ async def kipaystatus(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Transaksi tidak ditemukan di database SIN.")
         return
     try:
-        latest = await KipayClient().get_transaction(trx_id)
+        latest = await get_gateway().get_transaction(trx_id)
         if int(latest.get("amount") or 0) != int(local["amount"]):
             await update.effective_message.reply_text("⚠️ Nominal transaksi tidak cocok. Status lokal tidak diubah.")
             return
@@ -562,7 +563,7 @@ async def kipaysimulate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Transaksi tidak ditemukan di database SIN.")
         return
     try:
-        client = KipayClient()
+        client = get_gateway()
         await client.simulate_transaction(trx_id)
         latest = await client.get_transaction(trx_id)
         if int(latest.get("amount") or 0) != int(local["amount"]):
