@@ -134,6 +134,24 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertEqual(sin_district.get_cart_items(1002, "listvip"), {})
         self.assertEqual(sin_district.get_cart_items(1001, "bulk"), {})
 
+    def test_cart_session_expires_after_seven_days(self):
+        sin_district.toggle_cart_item(3001, "bulk", self.product_id)
+        with db.connection() as conn:
+            conn.execute(
+                """UPDATE district_cart_items
+                   SET updated_at=datetime('now','-8 days')
+                   WHERE user_id=? AND mode='bulk'""",
+                (3001,),
+            )
+        self.assertEqual(sin_district.get_cart_items(3001, "bulk"), {})
+        # Selecting again after expiry starts a fresh cart session.
+        added, _ = sin_district.toggle_cart_item(3001, "bulk", self.product_id)
+        self.assertTrue(added)
+        self.assertEqual(
+            sin_district.get_cart_items(3001, "bulk"),
+            {str(self.product_id): 1},
+        )
+
     def test_listvip_and_bulk_keyboard_styles_and_actions(self):
         product = sin_district.get_product(self.product_id)
         list_rows = sin_district._listvip_keyboard([product], {})
