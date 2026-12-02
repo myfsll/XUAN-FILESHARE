@@ -258,6 +258,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.message.reply_text("❌ Batch link tidak valid atau sudah nonaktif.")
                 return
             delivered = failed = 0
+            failed_names = []
             storage.record_batch_access(batch["batch_id"])
             for item in batch["files"]:
                 try:
@@ -265,11 +266,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
                     asyncio.create_task(auto_delete(context, update.effective_chat.id, sent.message_id))
                     delivered += 1
-                except TelegramError:
+                except Exception:
                     storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
                     failed += 1
+                    failed_names.append(item.get("file_name") or item["code"])
                     logger.exception("Batch item failed: %s", item["code"])
-            await update.message.reply_text(f"✅ Batch selesai. Berhasil: {delivered}; gagal: {failed}.")
+            failure_note = "\\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
+            await update.message.reply_text(f"✅ Batch selesai. Berhasil: {delivered}; gagal: {failed}." + failure_note)
             return
         context.user_data.pop("pending_file_code", None)
         data = storage.get_file(code)
@@ -406,6 +409,7 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
             await query.edit_message_text("❌ Batch tidak ditemukan atau sudah nonaktif.")
             return
         ok = failed = 0
+        failed_names = []
         storage.record_batch_access(batch["batch_id"])
         for item in batch["files"]:
             try:
@@ -413,11 +417,13 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
                 storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
                 asyncio.create_task(auto_delete(context, query.message.chat_id, sent.message_id))
                 ok += 1
-            except TelegramError:
+            except Exception:
                 storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
                 failed += 1
+                failed_names.append(item.get("file_name") or item["code"])
                 logger.exception("Batch delivery after subscription failed")
-        await query.edit_message_text(f"✅ Batch selesai. Berhasil: {ok}; gagal: {failed}.")
+        failure_note = "\\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
+        await query.edit_message_text(f"✅ Batch selesai. Berhasil: {ok}; gagal: {failed}." + failure_note)
         return
 
     code = context.user_data.pop("pending_file_code", None)
