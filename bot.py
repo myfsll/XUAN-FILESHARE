@@ -51,35 +51,35 @@ def welcome_keyboard() -> InlineKeyboardMarkup:
 def build_admin_help_text() -> str:
     """Only commands installed by sin_admin plus core handlers."""
     return (
-        "<b>SIN - FILE SHARE | ADMIN HELP</b>\\n\\n"
-        "<b>1. User Management</b>\\n"
-        "/users [PAGE] — Daftar pengguna.\\n/userinfo <USER_ID> — Detail pengguna.\\n"
-        "/ban <USER_ID> — Blokir pengguna.\\n/unban <USER_ID> — Buka blokir.\\n"
-        "/banned — Daftar pengguna diblokir.\\n/userstats — Statistik pengguna.\\n\\n"
-        "<b>2. File Management</b>\\n"
-        "/files [PAGE] — Daftar file.\\n/fileinfo <FILE_ID> — Detail file.\\n"
-        "/searchfile <QUERY> — Cari file.\\n/deletefile <FILE_ID> — Hapus indeks file dengan konfirmasi.\\n"
-        "/storage — Informasi storage.\\n/cleanup — Pembersihan aman.\\n"
-        "/createbatch — Mulai upload multi-file.\\n/batches [PAGE] — Daftar batch.\\n"
-        "/batchinfo <BATCH_ID> — Detail batch.\\n/deletebatch <BATCH_ID> — Nonaktifkan batch.\\n"
-        "/searchbatch <QUERY> — Cari batch.\\n/batch_stats — Statistik batch.\\n"
-        "/setbatchlimit <NUMBER> — Atur batas file batch.\\n\\n"
-        "<b>3. Force Subscribe Management</b>\\n"
-        "/addchannel <CHAT_ID> — Tambah channel wajib.\\n/delchannel <CHAT_ID> — Hapus channel wajib.\\n"
-        "/channels — Daftar channel wajib.\\n/testchannels — Uji akses bot.\\n\\n"
-        "<b>4. Broadcast Management</b>\\n"
-        "/broadcast <TEXT> — Siapkan broadcast teks dengan konfirmasi.\\n"
-        "/broadcaststats — Statistik broadcast terakhir.\\n/cancelbroadcast — Batalkan broadcast berjalan.\\n\\n"
-        "<b>5. Bot Configuration</b>\\n"
-        "/setwelcome <TEXT> — Atur welcome message.\\n/getwelcome — Lihat welcome aktif.\\n"
-        "/setlogchannel <CHAT_ID> — Simpan ID channel log.\\n/setmaintenance <ON/OFF> — Mode maintenance.\\n"
-        "/botinfo — Informasi bot.\\n\\n"
-        "<b>6. Statistics &amp; Monitoring</b>\\n"
-        "/stats — Statistik keseluruhan.\\n/uptime — Durasi bot aktif.\\n/ping — Respons bot.\\n"
-        "/system — CPU/RAM jika psutil tersedia.\\n/activity — Ringkasan aktivitas.\\n/logs — Info log hosting.\\n\\n"
-        "<b>7. Maintenance &amp; Database</b>\\n"
-        "/backup — Buat dan kirim backup SQLite.\\n/dbstats — Statistik database.\\n"
-        "/dbcheck — Integrity check.\\n/health — Pemeriksaan kesehatan."
+        "<b>SIN - FILE SHARE | ADMIN HELP</b>\n\n"
+        "<b>1. User Management</b>\n"
+        "/users [PAGE] — Daftar pengguna.\n/userinfo <USER_ID> — Detail pengguna.\n"
+        "/ban <USER_ID> — Blokir pengguna.\n/unban <USER_ID> — Buka blokir.\n"
+        "/banned — Daftar pengguna diblokir.\n/userstats — Statistik pengguna.\n\n"
+        "<b>2. File Management</b>\n"
+        "/files [PAGE] — Daftar file.\n/fileinfo <FILE_ID> — Detail file.\n"
+        "/searchfile <QUERY> — Cari file.\n/deletefile <FILE_ID> — Hapus indeks file dengan konfirmasi.\n"
+        "/storage — Informasi storage.\n/cleanup — Pembersihan aman.\n"
+        "/createbatch — Mulai upload multi-file.\n/batches [PAGE] — Daftar batch.\n"
+        "/batchinfo <BATCH_ID> — Detail batch.\n/deletebatch <BATCH_ID> — Nonaktifkan batch.\n"
+        "/searchbatch <QUERY> — Cari batch.\n/batch_stats — Statistik batch.\n"
+        "/setbatchlimit <NUMBER> — Atur batas file batch.\n\n"
+        "<b>3. Force Subscribe Management</b>\n"
+        "/addchannel <CHAT_ID> — Tambah channel wajib.\n/delchannel <CHAT_ID> — Hapus channel wajib.\n"
+        "/channels — Daftar channel wajib.\n/testchannels — Uji akses bot.\n\n"
+        "<b>4. Broadcast Management</b>\n"
+        "/broadcast <TEXT> — Siapkan broadcast teks dengan konfirmasi.\n"
+        "/broadcaststats — Statistik broadcast terakhir.\n/cancelbroadcast — Batalkan broadcast berjalan.\n\n"
+        "<b>5. Bot Configuration</b>\n"
+        "/setwelcome <TEXT> — Atur welcome message.\n/getwelcome — Lihat welcome aktif.\n"
+        "/setlogchannel <CHAT_ID> — Simpan ID channel log.\n/setmaintenance <ON/OFF> — Mode maintenance.\n"
+        "/botinfo — Informasi bot.\n\n"
+        "<b>6. Statistics &amp; Monitoring</b>\n"
+        "/stats — Statistik keseluruhan.\n/uptime — Durasi bot aktif.\n/ping — Respons bot.\n"
+        "/system — CPU/RAM jika psutil tersedia.\n/activity — Ringkasan aktivitas.\n/logs — Info log hosting.\n\n"
+        "<b>7. Maintenance &amp; Database</b>\n"
+        "/backup — Buat dan kirim backup SQLite.\n/dbstats — Statistik database.\n"
+        "/dbcheck — Integrity check.\n/health — Pemeriksaan kesehatan."
     )
 
 async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -312,14 +312,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    await update.message.reply_text(
+    welcome_text = storage.get_setting("welcome_text") or (
         "Halo, selamat datang di SIN - FILE SHARE!\n\n"
         "Nikmati layanan berbagi file melalui Telegram dengan mudah, cepat, dan praktis.\n\n"
         "Gunakan bot ini untuk mengakses file yang dibagikan melalui link SIN - FILE SHARE.\n\n"
         "Jika menemukan kendala atau bug, silakan hubungi layanan support kami.\n\n"
-        "Selamat menggunakan SIN - FILE SHARE!",
-        reply_markup=welcome_keyboard(),
+        "Selamat menggunakan SIN - FILE SHARE!"
     )
+    await update.message.reply_text(welcome_text, reply_markup=welcome_keyboard())
 
 
 # ================= FILE UPLOAD =================
