@@ -101,6 +101,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             effective_user=user, effective_message=message, message=message,
             effective_chat=SimpleNamespace(id=46), callback_query=None,
         )
+        db.register_user(user)
         db.set_user_banned(46, True)
         context = SimpleNamespace(args=["blocked-link"], user_data={})
         with patch.object(appbot.storage, "get_file") as get_file:
