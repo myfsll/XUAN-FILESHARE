@@ -67,7 +67,15 @@ async def show_welcome(update, context, edit=False):
     # Returning to the landing page cancels any unfinished report draft.
     context.user_data.pop("sin_report_category", None)
     context.user_data.pop("sin_report_pending", None)
-    custom = db.get_setting("welcome_text", "Halo, selamat datang di XUAN-FILESHARE!")
+    custom = db.get_setting(
+        "welcome_text",
+        "Halo, selamat datang di XUAN-FILESHARE!\\n\\n"
+        "Nikmati layanan Telegram dengan mudah, cepat, dan praktis.\\n\\n"
+        "Gunakan bot ini untuk mengakses toko digital SIN DISTRICT atau membuat "
+        "link berbagi file melalui FILE SHARE.\\n\\n"
+        "Jika menemukan kendala atau bug, silakan gunakan REPORT BUG/CS.\\n\\n"
+        "Selamat menggunakan XUAN-FILESHARE!"
+    )
     first_name = html.escape(getattr(update.effective_user, "first_name", None) or "Pengguna")
     custom = str(custom).replace("{first_name}", first_name)
     text = (
