@@ -35,6 +35,12 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertEqual(record["status"], "creating_payment")
         self.assertIn("PROGRES", sin_district.format_order(record))
 
+    def test_finite_stock_is_reserved_and_released_on_cancel(self):
+        order = sin_district.create_order(12345, {str(self.product_id): 2})
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 3)
+        self.assertTrue(sin_district.cancel_order(order["order_ref"], 12345))
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 5)
+
     def test_voucher_fixed_discount(self):
         sin_district.create_voucher("HEMAT5", "fixed", 5000, min_total=30000)
         order = sin_district.create_order(12345, {str(self.product_id): 1}, "HEMAT5")
