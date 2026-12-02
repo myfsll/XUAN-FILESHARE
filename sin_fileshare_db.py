@@ -1,4 +1,7 @@
-"""Persistent SQLite storage for SIN - FILE SHARE."""
+"""Persistent SQLite storage for SIN - FILE SHARE.
+
+Schema changes are additive so existing single-file links and channel settings remain valid.
+"""
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -22,36 +25,77 @@ def connection():
         conn.close()
 
 
+def _columns(conn, table):
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
 def init_db():
     with connection() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("""CREATE TABLE IF NOT EXISTS shared_files (
-            code TEXT PRIMARY KEY,
-            file_id TEXT NOT NULL,
-            file_type TEXT NOT NULL,
-            caption TEXT,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            code TEXT PRIMARY KEY, file_id TEXT NOT NULL, file_type TEXT NOT NULL,
+            caption TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS required_channels (
-            chat_id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            join_url TEXT NOT NULL,
+            chat_id TEXT PRIMARY KEY, title TEXT NOT NULL, join_url TEXT NOT NULL,
             added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+        # Additive migration for existing single-file records.
+        for name, declaration in {
+            "owner_id": "INTEGER", "file_name": "TEXT", "file_size": "INTEGER"
+        }.items():
+            if name not in _columns(conn, "shared_files"):
+                conn.execute(f"ALTER TABLE shared_files ADD COLUMN {name} {declaration}")
+        conn.execute("""CREATE TABLE IF NOT EXISTS users (
+            user_id INTEGER PRIMARY KEY, username TEXT, first_name TEXT,
+            first_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            is_banned INTEGER NOT NULL DEFAULT 0
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS batches (
+            batch_id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
+            owner_id INTEGER NOT NULL, name TEXT, status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            access_count INTEGER NOT NULL DEFAULT 0
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS batch_items (
+            batch_id TEXT NOT NULL REFERENCES batches(batch_id) ON DELETE CASCADE,
+            position INTEGER NOT NULL, file_code TEXT NOT NULL REFERENCES shared_files(code),
+            PRIMARY KEY(batch_id, position), UNIQUE(batch_id, file_code)
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS delivery_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, file_code TEXT,
+            batch_id TEXT, success INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS broadcast_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, admin_id INTEGER NOT NULL,
+            started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT,
+            total INTEGER NOT NULL DEFAULT 0, success INTEGER NOT NULL DEFAULT 0,
+            failed INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running'
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS broadcast_recipients (
+            run_id INTEGER NOT NULL REFERENCES broadcast_runs(id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+            PRIMARY KEY(run_id, user_id)
         )""")
 
 
-def save_file(code, file_id, file_type, caption):
+def save_file(code, file_id, file_type, caption, owner_id=None, file_name=None, file_size=None):
     with connection() as conn:
         conn.execute(
-            "INSERT INTO shared_files(code,file_id,file_type,caption) VALUES(?,?,?,?)",
-            (code, file_id, file_type, caption),
+            """INSERT INTO shared_files(code,file_id,file_type,caption,owner_id,file_name,file_size)
+               VALUES(?,?,?,?,?,?,?)""",
+            (code, file_id, file_type, caption, owner_id, file_name, file_size),
         )
 
 
 def get_file(code):
     with connection() as conn:
         row = conn.execute(
-            "SELECT file_id,file_type,caption FROM shared_files WHERE code=?",
+            "SELECT file_id,file_type,caption,file_name,file_size,owner_id,created_at FROM shared_files WHERE code=?",
             (code,),
         ).fetchone()
         return dict(row) if row else None
@@ -68,9 +112,7 @@ def add_required_channel(chat_id, title, join_url):
 
 def remove_required_channel(chat_id):
     with connection() as conn:
-        cur = conn.execute(
-            "DELETE FROM required_channels WHERE chat_id=?", (str(chat_id),)
-        )
+        cur = conn.execute("DELETE FROM required_channels WHERE chat_id=?", (str(chat_id),))
         return cur.rowcount > 0
 
 
@@ -78,4 +120,183 @@ def list_required_channels():
     with connection() as conn:
         return [dict(row) for row in conn.execute(
             "SELECT chat_id,title,join_url FROM required_channels ORDER BY added_at,chat_id"
+        ).fetchall()]
+
+
+def register_user(user):
+    if not user:
+        return
+    with connection() as conn:
+        conn.execute(
+            """INSERT INTO users(user_id,username,first_name) VALUES(?,?,?)
+               ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,
+               first_name=excluded.first_name,last_seen=CURRENT_TIMESTAMP""",
+            (user.id, getattr(user, "username", None), getattr(user, "first_name", None)),
+        )
+
+
+def get_user(user_id):
+    with connection() as conn:
+        row = conn.execute("SELECT * FROM users WHERE user_id=?", (int(user_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def list_users(limit=20, offset=0, banned=None):
+    sql = "SELECT * FROM users"
+    args = []
+    if banned is not None:
+        sql += " WHERE is_banned=?"
+        args.append(int(bool(banned)))
+    sql += " ORDER BY first_seen DESC LIMIT ? OFFSET ?"
+    args.extend([int(limit), int(offset)])
+    with connection() as conn:
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def set_user_banned(user_id, banned):
+    with connection() as conn:
+        cur = conn.execute("UPDATE users SET is_banned=? WHERE user_id=?",
+                           (int(bool(banned)), int(user_id)))
+        return cur.rowcount > 0
+
+
+def user_counts():
+    with connection() as conn:
+        row = conn.execute("""SELECT COUNT(*) total,
+            SUM(CASE WHEN last_seen >= datetime('now','-30 days') THEN 1 ELSE 0 END) active,
+            SUM(is_banned) banned FROM users""").fetchone()
+        return dict(row)
+
+
+def save_batch(batch_id, token, owner_id, file_codes, name=None):
+    if not file_codes:
+        raise ValueError("Batch cannot be empty")
+    with connection() as conn:
+        conn.execute("INSERT INTO batches(batch_id,token,owner_id,name) VALUES(?,?,?,?)",
+                     (batch_id, token, int(owner_id), name))
+        conn.executemany(
+            "INSERT INTO batch_items(batch_id,position,file_code) VALUES(?,?,?)",
+            [(batch_id, i, code) for i, code in enumerate(file_codes, 1)],
+        )
+
+
+def get_batch_by_token(token):
+    with connection() as conn:
+        batch = conn.execute("SELECT * FROM batches WHERE token=? AND status='active'",
+                             (token,)).fetchone()
+        if not batch:
+            return None
+        result = dict(batch)
+        result["files"] = [dict(row) for row in conn.execute(
+            """SELECT f.*, bi.position FROM batch_items bi
+               JOIN shared_files f ON f.code=bi.file_code
+               WHERE bi.batch_id=? ORDER BY bi.position""", (result["batch_id"],)
+        ).fetchall()]
+        return result
+
+
+def get_batch(batch_id):
+    with connection() as conn:
+        batch = conn.execute("SELECT * FROM batches WHERE batch_id=?", (batch_id,)).fetchone()
+        if not batch:
+            return None
+        result = dict(batch)
+        result["files"] = [dict(row) for row in conn.execute(
+            """SELECT f.*, bi.position FROM batch_items bi
+               JOIN shared_files f ON f.code=bi.file_code
+               WHERE bi.batch_id=? ORDER BY bi.position""", (batch_id,)
+        ).fetchall()]
+        return result
+
+
+def list_batches(limit=20, offset=0, query=None):
+    sql = "SELECT b.*, COUNT(bi.file_code) file_count FROM batches b LEFT JOIN batch_items bi ON bi.batch_id=b.batch_id"
+    args = []
+    if query:
+        sql += " WHERE b.batch_id LIKE ? OR b.name LIKE ? OR b.token LIKE ?"
+        args.extend([f"%{query}%"] * 3)
+    sql += " GROUP BY b.batch_id ORDER BY b.created_at DESC LIMIT ? OFFSET ?"
+    args.extend([int(limit), int(offset)])
+    with connection() as conn:
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def count_batch_files(batch_id):
+    with connection() as conn:
+        return conn.execute("SELECT COUNT(*) FROM batch_items WHERE batch_id=?", (batch_id,)).fetchone()[0]
+
+
+def deactivate_batch(batch_id):
+    with connection() as conn:
+        cur = conn.execute("UPDATE batches SET status='deleted' WHERE batch_id=? AND status='active'",
+                           (batch_id,))
+        return cur.rowcount > 0
+
+
+def record_batch_access(batch_id):
+    with connection() as conn:
+        conn.execute("UPDATE batches SET access_count=access_count+1 WHERE batch_id=?", (batch_id,))
+
+
+def record_delivery(user_id, file_code=None, batch_id=None, success=True):
+    with connection() as conn:
+        conn.execute(
+            "INSERT INTO delivery_events(user_id,file_code,batch_id,success) VALUES(?,?,?,?)",
+            (user_id, file_code, batch_id, int(bool(success))),
+        )
+
+
+def get_setting(key, default=None):
+    with connection() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+
+def set_setting(key, value):
+    with connection() as conn:
+        conn.execute(
+            """INSERT INTO settings(key,value) VALUES(?,?)
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
+            (key, str(value)),
+        )
+
+
+def dashboard_stats():
+    with connection() as conn:
+        return {
+            "users": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+            "active_users": conn.execute("SELECT COUNT(*) FROM users WHERE last_seen>=datetime('now','-30 days')").fetchone()[0],
+            "files": conn.execute("SELECT COUNT(*) FROM shared_files").fetchone()[0],
+            "batches": conn.execute("SELECT COUNT(*) FROM batches WHERE status='active'").fetchone()[0],
+            "links": conn.execute("SELECT (SELECT COUNT(*) FROM shared_files)+(SELECT COUNT(*) FROM batches WHERE status='active')").fetchone()[0],
+            "deliveries": conn.execute("SELECT COUNT(*) FROM delivery_events WHERE success=1").fetchone()[0],
+            "storage_bytes": conn.execute("SELECT COALESCE(SUM(file_size),0) FROM shared_files").fetchone()[0],
+        }
+
+
+def database_stats():
+    with connection() as conn:
+        integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+        tables = [r["name"] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall()]
+        return {"integrity": integrity, "tables": tables, "path": DB_PATH}
+
+
+def delete_file_if_unreferenced(code):
+    with connection() as conn:
+        used = conn.execute("SELECT 1 FROM batch_items WHERE file_code=? LIMIT 1", (code,)).fetchone()
+        if used:
+            return False
+        cur = conn.execute("DELETE FROM shared_files WHERE code=?", (code,))
+        return cur.rowcount > 0
+
+
+def search_files(query, limit=20):
+    with connection() as conn:
+        return [dict(r) for r in conn.execute(
+            """SELECT * FROM shared_files WHERE COALESCE(file_name,'') LIKE ?
+               OR code LIKE ? OR COALESCE(caption,'') LIKE ?
+               ORDER BY created_at DESC LIMIT ?""",
+            (f"%{query}%", f"%{query}%", f"%{query}%", int(limit))
         ).fetchall()]
