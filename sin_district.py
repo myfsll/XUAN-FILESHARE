@@ -557,6 +557,11 @@ async def _checkout(query, context):
             or not str(invoice.get("trx_id", "")).startswith("SBX-")
         ):
             raise KipayError("Gateway tidak mengembalikan transaksi sandbox yang valid.")
+        if mode == "production" and (
+            str(invoice.get("mode", "")).lower() == "sandbox"
+            or str(invoice.get("trx_id", "")).startswith("SBX-")
+        ):
+            raise KipayError("Transaksi sandbox ditolak karena KIPAY_MODE=production. Periksa kredensial gateway.")
         if int(invoice.get("amount") or 0) < order["total"]:
             raise KipayError("Nominal invoice lebih kecil dari total order.")
         attach_payment(order["order_ref"], invoice)
