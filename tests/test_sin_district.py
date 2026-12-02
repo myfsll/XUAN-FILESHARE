@@ -1,0 +1,57 @@
+import os
+import tempfile
+import unittest
+
+import sin_fileshare_db as db
+import sin_district
+
+
+class DistrictStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        db.DB_PATH = os.path.join(self.tmp.name, "district.sqlite3")
+        db.init_db()
+        sin_district.init_db()
+        self.product_id = sin_district.add_product(
+            "VIP INDO", "Konten komunitas digital", 50000, "-100123456789", stock=5
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_product_catalogue_and_stock(self):
+        product = sin_district.get_product(self.product_id)
+        self.assertEqual(product["name"], "VIP INDO")
+        self.assertEqual(product["stock"], 5)
+        self.assertTrue(sin_district.set_stock(self.product_id, 8))
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 8)
+
+    def test_single_and_multi_product_order_tracker(self):
+        second = sin_district.add_product("GUDANG VIP", "Produk populer", 10000, "-100123456788")
+        order = sin_district.create_order(12345, {str(self.product_id): 1, str(second): 2})
+        record = sin_district.get_order(order["order_ref"], 12345)
+        self.assertEqual(record["subtotal"], 70000)
+        self.assertEqual(len(record["items"]), 2)
+        self.assertEqual(record["status"], "creating_payment")
+        self.assertIn("PROGRES", sin_district.format_order(record))
+
+    def test_voucher_fixed_discount(self):
+        sin_district.create_voucher("HEMAT5", "fixed", 5000, min_total=30000)
+        order = sin_district.create_order(12345, {str(self.product_id): 1}, "HEMAT5")
+        self.assertEqual(order["discount"], 5000)
+        self.assertEqual(order["total"], 45000)
+
+    def test_invalid_voucher_is_rejected(self):
+        with self.assertRaises(ValueError):
+            sin_district.create_order(12345, {str(self.product_id): 1}, "NOTFOUND")
+
+    def test_cancel_order_updates_tracker(self):
+        order = sin_district.create_order(12345, {str(self.product_id): 1})
+        self.assertTrue(sin_district.cancel_order(order["order_ref"], 12345))
+        record = sin_district.get_order(order["order_ref"], 12345)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertFalse(sin_district.cancel_order(order["order_ref"], 12345))
+
+
+if __name__ == "__main__":
+    unittest.main()
