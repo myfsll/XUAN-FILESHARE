@@ -95,7 +95,8 @@ def build_admin_help_text() -> str:
         "/district_order &lt;ORDER_REF&gt; — Detail dan progres order.\n"
         "/district_voucher CODE percent|fixed VALUE [MIN] — Buat voucher.\n"
         "/district_retry &lt;ORDER_REF&gt; — Ulangi pengiriman.\n"
-        "/district_testimonial &lt;ORDER_REF&gt; — Buat format testimoni."
+        "/district_testimonial &lt;ORDER_REF&gt; — Buat format testimoni.\n"
+        "/reports — Daftar laporan bug/CS terbaru."
     )
 
 async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
