@@ -53,26 +53,26 @@ def build_admin_help_text() -> str:
     return (
         "<b>SIN - FILE SHARE | ADMIN HELP</b>\n\n"
         "<b>1. User Management</b>\n"
-        "/users [PAGE] — Daftar pengguna.\n/userinfo <USER_ID> — Detail pengguna.\n"
-        "/ban <USER_ID> — Blokir pengguna.\n/unban <USER_ID> — Buka blokir.\n"
+        "/users [PAGE] — Daftar pengguna.\n/userinfo &lt;USER_ID&gt; — Detail pengguna.\n"
+        "/ban &lt;USER_ID&gt; — Blokir pengguna.\n/unban &lt;USER_ID&gt; — Buka blokir.\n"
         "/banned — Daftar pengguna diblokir.\n/userstats — Statistik pengguna.\n\n"
         "<b>2. File Management</b>\n"
-        "/files [PAGE] — Daftar file.\n/fileinfo <FILE_ID> — Detail file.\n"
-        "/searchfile <QUERY> — Cari file.\n/deletefile <FILE_ID> — Hapus indeks file dengan konfirmasi.\n"
+        "/files [PAGE] — Daftar file.\n/fileinfo &lt;FILE_ID&gt; — Detail file.\n"
+        "/searchfile &lt;QUERY&gt; — Cari file.\n/deletefile &lt;FILE_ID&gt; — Hapus indeks file dengan konfirmasi.\n"
         "/storage — Informasi storage.\n/cleanup — Pembersihan aman.\n"
         "/createbatch — Mulai upload multi-file.\n/batches [PAGE] — Daftar batch.\n"
-        "/batchinfo <BATCH_ID> — Detail batch.\n/deletebatch <BATCH_ID> — Nonaktifkan batch.\n"
-        "/searchbatch <QUERY> — Cari batch.\n/batch_stats — Statistik batch.\n"
-        "/setbatchlimit <NUMBER> — Atur batas file batch.\n\n"
+        "/batchinfo &lt;BATCH_ID&gt; — Detail batch.\n/deletebatch &lt;BATCH_ID&gt; — Nonaktifkan batch.\n"
+        "/searchbatch &lt;QUERY&gt; — Cari batch.\n/batch_stats — Statistik batch.\n"
+        "/setbatchlimit &lt;NUMBER&gt; — Atur batas file batch.\n\n"
         "<b>3. Force Subscribe Management</b>\n"
-        "/addchannel <CHAT_ID> — Tambah channel wajib.\n/delchannel <CHAT_ID> — Hapus channel wajib.\n"
+        "/addchannel &lt;CHAT_ID&gt; — Tambah channel wajib.\n/delchannel &lt;CHAT_ID&gt; — Hapus channel wajib.\n"
         "/channels — Daftar channel wajib.\n/testchannels — Uji akses bot.\n\n"
         "<b>4. Broadcast Management</b>\n"
-        "/broadcast <TEXT> — Siapkan broadcast teks dengan konfirmasi.\n"
+        "/broadcast &lt;TEXT&gt; — Siapkan broadcast teks dengan konfirmasi.\n"
         "/broadcaststats — Statistik broadcast terakhir.\n/cancelbroadcast — Batalkan broadcast berjalan.\n\n"
         "<b>5. Bot Configuration</b>\n"
-        "/setwelcome <TEXT> — Atur welcome message.\n/getwelcome — Lihat welcome aktif.\n"
-        "/setlogchannel <CHAT_ID> — Simpan ID channel log.\n/setmaintenance <ON/OFF> — Mode maintenance.\n"
+        "/setwelcome &lt;TEXT&gt; — Atur welcome message.\n/getwelcome — Lihat welcome aktif.\n"
+        "/setlogchannel &lt;CHAT_ID&gt; — Simpan ID channel log.\n/setmaintenance &lt;ON/OFF&gt; — Mode maintenance.\n"
         "/botinfo — Informasi bot.\n\n"
         "<b>6. Statistics &amp; Monitoring</b>\n"
         "/stats — Statistik keseluruhan.\n/uptime — Durasi bot aktif.\n/ping — Respons bot.\n"
@@ -143,7 +143,7 @@ async def add_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if len(context.args) < 1:
         await update.message.reply_text(
-            "Format: /addchannel <CHAT_ID>\n"
+            "Format: /addchannel &lt;CHAT_ID&gt;\n"
             "Bot harus menjadi admin channel dan memiliki izin membuat invite link."
         )
         return
@@ -183,7 +183,7 @@ async def del_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
     if not context.args:
-        await update.message.reply_text("Format: /delchannel <CHAT_ID>")
+        await update.message.reply_text("Format: /delchannel &lt;CHAT_ID&gt;")
         return
     removed = storage.remove_required_channel(context.args[0])
     await update.message.reply_text(
