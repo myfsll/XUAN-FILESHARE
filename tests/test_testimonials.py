@@ -136,6 +136,45 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
         self.assertEqual(send.await_count, 2)
 
+    async def test_expired_failed_and_cancelled_payment_never_publish(self):
+        for status in ("expired", "failed", "cancelled"):
+            with self.subTest(status=status):
+                order = sin_district.create_order(
+                    self.user_id, {str(self.product_a): 1}
+                )
+                trx_id = "SBX-" + status.upper() + "-" + order["order_ref"]
+                sin_district.attach_payment(order["order_ref"], {
+                    "trx_id": trx_id,
+                    "amount": order["total"],
+                    "status": "pending",
+                })
+                with db.connection() as conn:
+                    conn.execute(
+                        "UPDATE payment_orders SET status=? WHERE trx_id=?",
+                        (status, trx_id),
+                    )
+                send = AsyncMock()
+                self.assertFalse(await testimonials.publish_testimonial(
+                    self._application(send), order["order_ref"]
+                ))
+                send.assert_not_awaited()
+
+    async def test_paid_order_waits_for_channel_then_auto_retry_can_publish(self):
+        order = self._paid_order()
+        db.set_setting(testimonials.CHANNEL_SETTING, "")
+        send = AsyncMock(return_value=SimpleNamespace(message_id=105))
+        app = self._application(send)
+        self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(testimonials.get_publication(order["order_ref"])["status"], "PENDING")
+        send.assert_not_awaited()
+        db.set_setting(testimonials.CHANNEL_SETTING, self.channel_id)
+        self.assertEqual(
+            [row["order_ref"] for row in testimonials.list_retryable_publications()],
+            [order["order_ref"]],
+        )
+        self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        send.assert_awaited_once()
+
 
 if __name__ == "__main__":
     unittest.main()
