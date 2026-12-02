@@ -1,4 +1,6 @@
 """SQLite persistence for payment transactions, sharing SIN's existing database."""
+import sqlite3
+
 from sin_fileshare_db import connection
 
 
@@ -86,10 +88,8 @@ def update_payment_status(trx_id, gateway_data, delivery_id=None):
                     "INSERT INTO payment_webhook_deliveries(delivery_id,event,trx_id) VALUES(?,?,?)",
                     (str(delivery_id), str(gateway_data.get("event") or "status.sync"), str(trx_id)),
                 )
-            except Exception as exc:
-                if "UNIQUE constraint failed" in str(exc):
-                    return False
-                raise
+            except sqlite3.IntegrityError:
+                return False
         current = str(order["status"]).lower()
         if current == "paid":
             return False
