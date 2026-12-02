@@ -220,3 +220,22 @@ permissions before selling. Live payment and public HTTPS webhook connectivity m
 tested with the merchant's real KiPay project before production use. The KiPay sandbox
 credential previously returned “Project tidak ditemukan”; this store code does not
 resolve that external account/API-key issue.
+
+
+### Order tracker and delivery safety refinements
+
+- The tracker has separate stages for order creation, invoice creation, waiting for payment,
+  payment verification, access preparation, delivery, and completion.
+- Failed invoice, expired invoice, cancelled order, and delivery failure each have a
+  distinct terminal/warning marker.
+- The customer **REFRESH STATUS** button checks the current transaction status directly
+  with KiPay, validates the amount, updates the local payment record, and starts
+  fulfillment when payment is confirmed.
+- The tracker displays the gateway transaction ID, invoice amount, gateway status,
+  and invoice expiry when a payment record exists.
+- Delivery uses an atomic database claim so a webhook and a customer refresh cannot
+  start two concurrent invite-generation jobs for the same order.
+- Admin retry refuses to restart a delivery marked active for less than 10 minutes;
+  stale deliveries can be reopened for manual retry.
+- Sandbox transactions are rejected when `KIPAY_MODE=production`, and production
+  mode rejects sandbox transaction identifiers.
