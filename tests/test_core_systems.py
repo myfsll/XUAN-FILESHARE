@@ -5,7 +5,49 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, SimpleNamespace
 
 import sin_fileshare_db as db
+import bot as appbot
 from force_subscribe import check_all_subscriptions
+
+
+class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_plain_start_shows_exact_welcome_and_two_vertical_buttons(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        user = SimpleNamespace(first_name="Tester", id=44)
+        update = SimpleNamespace(
+            effective_user=user, effective_message=message,
+            message=message, effective_chat=SimpleNamespace(id=44),
+            callback_query=None,
+        )
+        context = SimpleNamespace(args=[], user_data={})
+        with unittest.mock.patch.object(appbot.storage, "list_required_channels", return_value=[]):
+            await appbot.start(update, context)
+        kwargs = message.reply_text.await_args.kwargs
+        self.assertIn("Halo, selamat datang di SIN - FILE SHARE!", kwargs["text"])
+        keyboard = kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(len(keyboard), 2)
+        self.assertEqual([len(row) for row in keyboard], [1, 1])
+        self.assertEqual([row[0].text for row in keyboard], ["REPORT BUG", "HELP / SUPPORT"])
+        self.assertTrue(all(row[0].url == "https://t.me/sinserviceorder" for row in keyboard))
+
+    async def test_admin_help_denies_non_admin(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=999), effective_message=message)
+        context = SimpleNamespace()
+        with unittest.mock.patch.object(appbot, "ADMIN_IDS", {123}):
+            await appbot.admin_help(update, context)
+        self.assertIn("hanya tersedia untuk admin", message.reply_text.await_args.args[0])
+
+    async def test_admin_help_lists_only_registered_admin_commands(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=123), effective_message=message)
+        context = SimpleNamespace()
+        with unittest.mock.patch.object(appbot, "ADMIN_IDS", {123}):
+            await appbot.admin_help(update, context)
+        help_text = message.reply_text.await_args.args[0]
+        for command in ("/addchannel", "/delchannel", "/channels", "/testchannels"):
+            self.assertIn(command, help_text)
+        for fabricated in ("/ban", "/broadcast", "/stats", "/setwelcome"):
+            self.assertNotIn(fabricated, help_text)
 
 
 class PersistentLinkTests(unittest.TestCase):
