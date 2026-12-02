@@ -41,6 +41,39 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertTrue(sin_district.cancel_order(order["order_ref"], 12345))
         self.assertEqual(sin_district.get_product(self.product_id)["stock"], 5)
 
+    def test_payment_failed_tracker_and_stock_release(self):
+        order = sin_district.create_order(12345, {str(self.product_id): 1})
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 4)
+        self.assertTrue(sin_district.mark_payment_failed(order["order_ref"], "KiPay unavailable"))
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 5)
+        record = sin_district.get_order(order["order_ref"], 12345)
+        rendered = sin_district.format_order(record)
+        self.assertIn("INVOICE GAGAL DIBUAT", rendered)
+        self.assertIn("❌ Menyiapkan invoice", rendered)
+        self.assertEqual(record["status"], "payment_failed")
+        self.assertFalse(sin_district.mark_payment_failed(order["order_ref"], "duplicate"))
+
+    def test_expired_order_has_terminal_progress(self):
+        order = sin_district.create_order(12345, {str(self.product_id): 1})
+        with db.connection() as conn:
+            conn.execute(
+                "UPDATE district_orders SET status='awaiting_payment' WHERE order_ref=?",
+                (order["order_ref"],),
+            )
+        self.assertTrue(sin_district.mark_expired(order["order_ref"]))
+        record = sin_district.get_order(order["order_ref"], 12345)
+        rendered = sin_district.format_order(record)
+        self.assertIn("INVOICE KEDALUWARSA", rendered)
+        self.assertIn("⌛ Menunggu pembayaran", rendered)
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 5)
+
+    def test_cancelled_order_has_terminal_progress(self):
+        order = sin_district.create_order(12345, {str(self.product_id): 1})
+        self.assertTrue(sin_district.cancel_order(order["order_ref"], 12345))
+        rendered = sin_district.format_order(sin_district.get_order(order["order_ref"], 12345))
+        self.assertIn("PESANAN DIBATALKAN", rendered)
+        self.assertIn("⛔ Menunggu pembayaran", rendered)
+
     def test_voucher_fixed_discount(self):
         sin_district.create_voucher("HEMAT5", "fixed", 5000, min_total=30000)
         order = sin_district.create_order(12345, {str(self.product_id): 1}, "HEMAT5")
