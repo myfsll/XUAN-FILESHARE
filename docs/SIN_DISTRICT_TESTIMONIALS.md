@@ -32,6 +32,6 @@ Use `/deltestichannel` to remove the destination after confirming the prompt.
 
 The bot must remain an administrator with posting permission in the configured channel. If access is removed, publication is marked failed and retried.
 
-The database claim and unique order key prevent duplicate posts from repeated webhooks and concurrent handlers. Telegram's `sendMessage` API does not provide a client idempotency key, however, so a network/process failure in the narrow interval after Telegram accepts a message but before the bot receives and stores its message ID can leave a publication in `SENDING`. Check the channel before taking any manual recovery action in that ambiguous case; blindly resending could duplicate the post.
+The database claim and unique order key prevent duplicate posts from repeated webhooks and concurrent handlers. Telegram's `sendMessage` API does not provide a client idempotency key. A Telegram network timeout therefore produces `UNKNOWN` rather than an automatic retry, because Telegram may already have accepted the message. A process crash during the send window can leave `SENDING`. In either ambiguous state, inspect the channel before any recovery action; blind resend could duplicate the post. Definite failures are marked `FAILED` and can be retried safely.
 
 The legacy `/district_testimonial ORDER_ID` command remains available for displaying the older internal testimonial record. The new public-channel workflow is managed by `/testimoni` and `/retrytestimoni`.
