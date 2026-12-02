@@ -46,11 +46,9 @@ def is_admin(update: Update) -> bool:
 
 
 def welcome_keyboard() -> InlineKeyboardMarkup:
-    """Two vertical support links shown only on the plain /start welcome."""
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("REPORT BUG", url="https://t.me/sinserviceorder")],
-        [InlineKeyboardButton("HELP / SUPPORT", url="https://t.me/sinserviceorder")],
-    ])
+    """Build the three-button welcome menu from the dedicated welcome module."""
+    from sin_welcome import welcome_keyboard as build_welcome_keyboard
+    return build_welcome_keyboard()
 
 
 def build_admin_help_text() -> str:
