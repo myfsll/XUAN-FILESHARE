@@ -10,6 +10,14 @@ from force_subscribe import check_all_subscriptions
 
 
 class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        db.DB_PATH = os.path.join(self.tmp.name, "welcome.sqlite3")
+        db.init_db()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
     async def test_plain_start_shows_exact_welcome_and_two_vertical_buttons(self):
         message = SimpleNamespace(reply_text=AsyncMock())
         user = SimpleNamespace(first_name="Tester", id=44)
