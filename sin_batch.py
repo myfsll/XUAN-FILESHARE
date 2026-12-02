@@ -50,10 +50,6 @@ async def capture(update, context, bot, gate, storage_channel_id):
         code = secrets.token_urlsafe(9)
         db.save_file(code, file_id, kind, forwarded.caption, owner_id=update.effective_user.id,
                      file_name=getattr(media, "file_name", None), file_size=getattr(media, "file_size", None))
-        limit = int(db.get_setting("batch_limit", "20"))
-        if len(session["codes"]) >= limit:
-            await status.edit_text(f"Batas {limit} file sudah tercapai. File tambahan tidak dimasukkan ke batch.")
-            return True
         session["codes"].append(code)
         await status.edit_text(f"✅ File diterima: {len(session['codes'])}/{limit}", reply_markup=upload_keyboard())
     except Exception:
@@ -82,7 +78,7 @@ async def action(update, context, bot, bot_username):
         context.user_data.pop("sin_batch_upload", None)
         username = bot_username
         if not username:
-            username = (await q.get_bot().get_me()).username
+            username = (await bot.get_me()).username
         link = f"https://t.me/{username}?start={token}"
         await q.edit_message_text(
             f"✅ <b>Batch berhasil dibuat</b>\\nBatch ID: <code>{batch_id}</code>\\nJumlah file: {len(session['codes'])}\\nLink reusable:\\n<code>{link}</code>",
