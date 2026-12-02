@@ -87,8 +87,12 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         help_text = message.reply_text.await_args.args[0]
         for command in ("/addchannel", "/delchannel", "/channels", "/testchannels"):
             self.assertIn(command, help_text)
-        for fabricated in ("/ban", "/broadcast", "/stats", "/setwelcome"):
-            self.assertNotIn(fabricated, help_text)
+        for implemented in ("/users", "/ban", "/broadcast", "/stats", "/setwelcome", "/createbatch", "/setbatchlimit"):
+            self.assertIn(implemented, help_text)
+        for category in ("User Management", "File Management", "Force Subscribe Management",
+                         "Broadcast Management", "Bot Configuration",
+                         "Statistics &amp; Monitoring", "Maintenance &amp; Database"):
+            self.assertIn(category, help_text)
 
 
 class PersistentLinkTests(unittest.TestCase):
@@ -125,6 +129,44 @@ class PersistentLinkTests(unittest.TestCase):
         self.assertEqual(len(db.list_required_channels()), 2)
         self.assertTrue(db.remove_required_channel("-1001"))
         self.assertEqual(len(db.list_required_channels()), 1)
+
+
+
+class BatchPersistenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        db.DB_PATH = os.path.join(self.tmp.name, "batch.sqlite3")
+        db.init_db()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_batch_with_two_and_five_files_is_reusable(self):
+        for index in range(5):
+            db.save_file(f"file-{index}", f"tg-{index}", "document", f"caption-{index}")
+        db.save_batch("BATCH2", "b_token-two", 101, ["file-0", "file-1"])
+        db.save_batch("BATCH5", "b_token-five", 202, ["file-0", "file-1", "file-2", "file-3", "file-4"])
+        first = db.get_batch_by_token("b_token-two")
+        second = db.get_batch_by_token("b_token-five")
+        self.assertEqual([x["code"] for x in first["files"]], ["file-0", "file-1"])
+        self.assertEqual([x["position"] for x in second["files"]], [1, 2, 3, 4, 5])
+        self.assertEqual(db.get_batch_by_token("b_token-five")["owner_id"], 202)
+
+    def test_batch_token_is_unique_and_access_count_persists(self):
+        db.save_file("one", "tg-one", "document", None)
+        db.save_batch("BATCH1", "b_shared", 1, ["one"])
+        with self.assertRaises(Exception):
+            db.save_batch("BATCH2", "b_shared", 2, ["one"])
+        db.record_batch_access("BATCH1")
+        db.record_batch_access("BATCH1")
+        self.assertEqual(db.get_batch("BATCH1")["access_count"], 2)
+
+    def test_deleted_batch_token_cannot_resolve_and_files_are_retained(self):
+        db.save_file("keep", "tg-keep", "document", None)
+        db.save_batch("BATCHDEL", "b_deleted", 1, ["keep"])
+        self.assertTrue(db.deactivate_batch("BATCHDEL"))
+        self.assertIsNone(db.get_batch_by_token("b_deleted"))
+        self.assertIsNotNone(db.get_file("keep"))
 
 
 class ForceSubscribeTests(unittest.IsolatedAsyncioTestCase):
