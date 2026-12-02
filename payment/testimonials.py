@@ -132,9 +132,9 @@ async def publish_testimonial(application, order_ref):
         if not claimed:
             return False
 
-    user = db.get_user(order["user_id"]) or {}
-    message = build_testimonial(order, payment, user)
     try:
+        user = db.get_user(order["user_id"]) or {}
+        message = build_testimonial(order, payment, user)
         sent = await application.bot.send_message(
             chat_id=channel_id,
             text=message,
