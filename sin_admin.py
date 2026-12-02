@@ -143,8 +143,15 @@ async def admin_confirm(update, context):
         await q.edit_message_text("Operasi dibatalkan."); return
     if data.startswith("adm_del_file:"):
         code = data.split(":",1)[1]
+        stored = db.get_file(code)
+        if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
+            try:
+                await context.bot.delete_message(chat_id=stored["storage_chat_id"], message_id=stored["storage_message_id"])
+            except TelegramError:
+                await q.edit_message_text("Pesan storage gagal dihapus; indeks dipertahankan agar link tidak rusak.")
+                return
         ok = db.delete_file_if_unreferenced(code)
-        await q.edit_message_text("File dihapus dari indeks." if ok else "Tidak dihapus: file tidak ada atau masih direferensikan batch.")
+        await q.edit_message_text("File dan indeks berhasil dihapus." if ok else "Tidak dihapus: file tidak ada atau masih direferensikan batch.")
     elif data.startswith("adm_del_batch:"):
         batch_id = data.split(":",1)[1]
         ok = db.deactivate_batch(batch_id)
@@ -166,6 +173,12 @@ async def cleanup(update, context):
         session = user_data.get("sin_batch_upload")
         if session and now - session.get("created", now) > 7200:
             for code in session.get("codes", []):
+                stored = db.get_file(code)
+                if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
+                    try:
+                        await context.bot.delete_message(chat_id=stored["storage_chat_id"], message_id=stored["storage_message_id"])
+                    except TelegramError:
+                        continue
                 if db.delete_file_if_unreferenced(code):
                     removed_indexes += 1
             user_data.pop("sin_batch_upload", None)
