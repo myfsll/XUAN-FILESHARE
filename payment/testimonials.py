@@ -333,3 +333,16 @@ def register(app):
         testimonial_channel_confirmation,
         pattern=r"^district_testimonial_channel:(?:confirm|cancel)$",
     ))
+
+
+def list_retryable_publications(limit=20):
+    with db.connection() as conn:
+        return [
+            dict(row) for row in conn.execute(
+                """SELECT order_ref FROM district_testimonial_publications
+                   WHERE status='FAILED' AND attempts < 10
+                     AND datetime(updated_at) <= datetime('now','-60 seconds')
+                   ORDER BY updated_at LIMIT ?""",
+                (int(limit),),
+            ).fetchall()
+        ]
