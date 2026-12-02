@@ -85,10 +85,17 @@ def build_admin_help_text() -> str:
         "<b>7. Maintenance &amp; Database</b>\n"
         "/backup — Buat dan kirim backup SQLite.\n/dbstats — Statistik database.\n"
         "/dbcheck — Integrity check.\n/health — Pemeriksaan kesehatan.\n\n"
-        "<b>8. Payment Gateway (Sandbox)</b>\n"
+        "<b>8. Payment Gateway</b>\n"
         "/kipaytest &lt;AMOUNT&gt; — Buat QRIS sandbox untuk pengujian admin.\n"
-        "/kipaystatus &lt;TRX_ID&gt; — Periksa status transaksi sandbox.\n"
-        "/kipaysimulate &lt;TRX_ID&gt; — Simulasikan pembayaran sandbox."
+        "/kipaystatus &lt;TRX_ID&gt; — Periksa status dan rekonsiliasi transaksi.\n"
+        "/kipaysimulate &lt;TRX_ID&gt; — Simulasikan pembayaran sandbox.\n\n"
+        "<b>9. SIN DISTRICT Store</b>\n"
+        "/district_products — Daftar produk.\n/district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI — Tambah produk.\n"
+        "/district_stock &lt;ID&gt; &lt;STOK|-1&gt; — Atur stok.\n/district_orders — Daftar order.\n"
+        "/district_order &lt;ORDER_REF&gt; — Detail dan progres order.\n"
+        "/district_voucher CODE percent|fixed VALUE [MIN] — Buat voucher.\n"
+        "/district_retry &lt;ORDER_REF&gt; — Ulangi pengiriman.\n"
+        "/district_testimonial &lt;ORDER_REF&gt; — Buat format testimoni."
     )
 
 async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -534,6 +541,23 @@ async def kipaystatus(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.effective_message.reply_text("⚠️ Nominal transaksi tidak cocok. Status lokal tidak diubah.")
             return
         payment_store.update_payment_status(trx_id, latest)
+        district_order = None
+        try:
+            import sin_district
+            district_order = sin_district.get_order(local["order_ref"])
+            if district_order and str(latest.get("status", "")).lower() == "paid":
+                if district_order["status"] != "cancelled":
+                    sin_district.mark_paid(local["order_ref"])
+                    await sin_district.deliver_paid_order(context.application, local["order_ref"])
+                else:
+                    await sin_district._notify_admins(
+                        context.application,
+                        f"Pembayaran masuk setelah order {local['order_ref']} dibatalkan. Perlu pemeriksaan manual."
+                    )
+            elif district_order and str(latest.get("status", "")).lower() == "expired":
+                sin_district.mark_expired(local["order_ref"])
+        except Exception:
+            logger.exception("District reconciliation failed for %s", trx_id)
         await update.effective_message.reply_text(
             f"Transaksi: {trx_id}\nStatus KiPay: {latest.get('status')}\n"
             f"Nominal: Rp{int(latest.get('amount') or 0):,}\n"
