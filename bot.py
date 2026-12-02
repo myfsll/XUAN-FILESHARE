@@ -536,34 +536,30 @@ async def kipaystatus(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Transaksi tidak ditemukan di database SIN.")
         return
     try:
-        latest = await get_gateway().get_transaction(trx_id)
-        if int(latest.get("amount") or 0) != int(local["amount"]):
-            await update.effective_message.reply_text("⚠️ Nominal transaksi tidak cocok. Status lokal tidak diubah.")
-            return
-        payment_store.update_payment_status(trx_id, latest)
-        district_order = None
-        try:
-            import sin_district
-            district_order = sin_district.get_order(local["order_ref"])
-            if district_order and str(latest.get("status", "")).lower() == "paid":
-                if district_order["status"] != "cancelled":
-                    sin_district.mark_paid(local["order_ref"])
-                    await sin_district.deliver_paid_order(context.application, local["order_ref"])
-                else:
-                    await sin_district._notify_admins(
-                        context.application,
-                        f"Pembayaran masuk setelah order {local['order_ref']} dibatalkan. Perlu pemeriksaan manual."
-                    )
-            elif district_order and str(latest.get("status", "")).lower() == "expired":
-                sin_district.mark_expired(local["order_ref"])
-        except Exception:
-            logger.exception("District reconciliation failed for %s", trx_id)
+        import sin_district
+        district_order = sin_district.get_order(local["order_ref"])
+        if district_order:
+            refreshed = await sin_district.refresh_order_payment(context.application, local["order_ref"])
+            latest = payment_store.get_payment_by_trx(trx_id)
+            display_status = latest["status"]
+            amount = int(latest["amount"])
+        else:
+            response = await get_gateway().get_transaction(trx_id)
+            latest_response = response.get("transaction") if isinstance(response, dict) else None
+            latest_response = latest_response if isinstance(latest_response, dict) else response
+            if int(latest_response.get("amount") or 0) != int(local["amount"]):
+                await update.effective_message.reply_text("⚠️ Nominal transaksi tidak cocok. Status lokal tidak diubah.")
+                return
+            payment_store.update_payment_status(trx_id, latest_response)
+            display_status = str(latest_response.get("status") or "unknown")
+            amount = int(latest_response.get("amount") or 0)
         await update.effective_message.reply_text(
-            f"Transaksi: {trx_id}\nStatus KiPay: {latest.get('status')}\n"
-            f"Nominal: Rp{int(latest.get('amount') or 0):,}\n"
+            f"Transaksi: {trx_id}\nStatus KiPay: {display_status}\n"
+            f"Nominal: Rp{amount:,}\n"
             f"Status lokal: {payment_store.get_payment_by_trx(trx_id)['status']}"
         )
-    except KipayError:
+    except (KipayError, ValueError):
+
         logger.exception("KiPay status lookup failed for %s", trx_id)
         await update.effective_message.reply_text("❌ Gagal mengecek status ke KiPay.")
 
