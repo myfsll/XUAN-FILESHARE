@@ -656,19 +656,19 @@ async def deliver_paid_order(application, order_ref):
                         ("\n".join(qty_links), item["id"]),
                     )
             links.extend(qty_links)
+        text = "<b>PEMBAYARAN BERHASIL — AKSES PRODUK</b>\n"
+        text += f"Order: <code>{html.escape(order_ref)}</code>\n\n"
+        text += "\n".join(f"{idx}. <code>{html.escape(link)}</code>" for idx, link in enumerate(links, 1))
+        text += f"\n\nMasa berlaku link: {INVITE_TTL // 3600} jam. Setiap link hanya dapat digunakan satu akun."
+        await application.bot.send_message(order["user_id"], text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
         with db.connection() as conn:
             for item in order["items"]:
                 conn.execute(
                     "UPDATE district_products SET sold_count=sold_count+? WHERE product_id=?",
                     (item["quantity"], item["product_id"]),
                 )
-        _set_order_status(order_ref, "completed", "Invite link unik berhasil dibuat.")
+        _set_order_status(order_ref, "completed", "Invite link unik berhasil dibuat dan dikirim.")
         _create_testimonial(order)
-        text = "<b>PEMBAYARAN BERHASIL — AKSES PRODUK</b>\n"
-        text += f"Order: <code>{html.escape(order_ref)}</code>\n\n"
-        text += "\n".join(f"{idx}. <code>{html.escape(link)}</code>" for idx, link in enumerate(links, 1))
-        text += f"\n\nMasa berlaku link: {INVITE_TTL // 3600} jam. Setiap link hanya dapat digunakan satu akun."
-        await application.bot.send_message(order["user_id"], text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
     except Exception as exc:
         logger.exception("District auto-delivery failed for %s", order_ref)
         _set_order_status(order_ref, "delivery_failed", str(exc))
