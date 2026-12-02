@@ -628,22 +628,16 @@ async def admin_addproduct(update, context):
     if not bot.is_admin(update):
         return
     raw = " ".join(context.args)
-    parts = [p.strip() for p in raw.split("|", 2)]
-    if len(parts) != 3:
+    parts = [p.strip() for p in raw.split("|", 3)]
+    if len(parts) != 4:
         await update.effective_message.reply_text(
-            "Format: /district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI\n"
+            "Format: /district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI\\n"
             "Contoh: /district_addproduct 50000 | -100123456789 | VIP INDO | Akses komunitas digital"
         )
         return
-    # Accept the documented four-field form; split price/chat from name/description.
-    first = parts[0].split()
-    if len(first) < 2 or not first[0].isdigit():
-        await update.effective_message.reply_text("Format harga/CHAT_ID tidak valid.")
-        return
-    price, chat_id = int(first[0]), first[1]
-    name_desc = parts[1:]
     try:
-        pid = add_product(name_desc[0], name_desc[1], price, chat_id)
+        price = int(parts[0])
+        pid = add_product(parts[2], parts[3], price, parts[1])
         await update.effective_message.reply_text(f"Produk #{pid} berhasil ditambahkan.")
     except (ValueError, Exception) as exc:
         await update.effective_message.reply_text(f"Gagal menambahkan produk: {html.escape(str(exc))}")
