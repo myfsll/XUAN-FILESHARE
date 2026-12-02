@@ -551,7 +551,7 @@ async def kipaystatus(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def kipaysimulate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
-    if os.getenv("KIPAY_MODE", "sandbox").lower() != "sandbox":
+    if os.getenv("KIPAY_MODE", "").lower() != "sandbox":
         await update.effective_message.reply_text("⛔ Simulasi hanya tersedia dalam mode sandbox.")
         return
     if not context.args:
