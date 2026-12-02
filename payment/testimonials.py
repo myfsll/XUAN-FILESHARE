@@ -135,11 +135,22 @@ async def publish_testimonial(application, order_ref):
     try:
         user = db.get_user(order["user_id"]) or {}
         message = build_testimonial(order, payment, user)
+        username = getattr(application.bot, "username", None)
+        if not username:
+            me = await application.bot.get_me()
+            username = getattr(me, "username", None)
+        keyboard = (
+            InlineKeyboardMarkup([[
+                InlineKeyboardButton("🛍 ORDER SEKARANG", url=f"https://t.me/{username}")
+            ]])
+            if username else None
+        )
         sent = await application.bot.send_message(
             chat_id=channel_id,
             text=message,
             parse_mode=ParseMode.HTML,
             disable_web_page_preview=True,
+            reply_markup=keyboard,
         )
     except Exception as exc:
         with db.connection() as conn:
