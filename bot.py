@@ -49,28 +49,38 @@ def welcome_keyboard() -> InlineKeyboardMarkup:
 
 
 def build_admin_help_text() -> str:
-    """List only admin commands registered in this bot."""
+    """Only commands installed by sin_admin plus core handlers."""
     return (
-        "<b>SIN - FILE SHARE | ADMIN HELP</b>\n\n"
-        "<b>1. User Management</b>\n"
-        "Belum ada command admin pada kategori ini.\n\n"
-        "<b>2. File Management</b>\n"
-        "Belum ada command admin pada kategori ini.\n\n"
-        "<b>3. Force Subscribe Management</b>\n"
-        "/addchannel &lt;CHAT_ID&gt; — Tambah channel wajib; bot harus menjadi admin.\n"
-        "/delchannel &lt;CHAT_ID&gt; — Hapus channel wajib berdasarkan CHAT_ID.\n"
-        "/channels — Tampilkan daftar channel wajib.\n"
-        "/testchannels — Uji akses bot dan status admin pada setiap channel.\n\n"
-        "<b>4. Broadcast Management</b>\n"
-        "Belum ada command admin pada kategori ini.\n\n"
-        "<b>5. Bot Configuration</b>\n"
-        "Belum ada command admin pada kategori ini.\n\n"
-        "<b>6. Statistics &amp; Monitoring</b>\n"
-        "Belum ada command admin pada kategori ini.\n\n"
-        "<b>7. Maintenance &amp; Database</b>\n"
-        "Belum ada command admin pada kategori ini."
+        "<b>SIN - FILE SHARE | ADMIN HELP</b>\\n\\n"
+        "<b>1. User Management</b>\\n"
+        "/users [PAGE] — Daftar pengguna.\\n/userinfo <USER_ID> — Detail pengguna.\\n"
+        "/ban <USER_ID> — Blokir pengguna.\\n/unban <USER_ID> — Buka blokir.\\n"
+        "/banned — Daftar pengguna diblokir.\\n/userstats — Statistik pengguna.\\n\\n"
+        "<b>2. File &amp; Batch Management</b>\\n"
+        "/files [PAGE] — Daftar file.\\n/fileinfo <FILE_ID> — Detail file.\\n"
+        "/searchfile <QUERY> — Cari file.\\n/deletefile <FILE_ID> — Hapus indeks file dengan konfirmasi.\\n"
+        "/storage — Informasi storage.\\n/cleanup — Pembersihan aman.\\n"
+        "/createbatch — Mulai upload multi-file.\\n/batches [PAGE] — Daftar batch.\\n"
+        "/batchinfo <BATCH_ID> — Detail batch.\\n/deletebatch <BATCH_ID> — Nonaktifkan batch.\\n"
+        "/searchbatch <QUERY> — Cari batch.\\n/batch_stats — Statistik batch.\\n"
+        "/setbatchlimit <NUMBER> — Atur batas file batch.\\n\\n"
+        "<b>3. Force Subscribe Management</b>\\n"
+        "/addchannel <CHAT_ID> — Tambah channel wajib.\\n/delchannel <CHAT_ID> — Hapus channel wajib.\\n"
+        "/channels — Daftar channel wajib.\\n/testchannels — Uji akses bot.\\n\\n"
+        "<b>4. Broadcast Management</b>\\n"
+        "/broadcast <TEXT> — Siapkan broadcast teks dengan konfirmasi.\\n"
+        "/broadcaststats — Statistik broadcast terakhir.\\n\\n"
+        "<b>5. Bot Configuration</b>\\n"
+        "/setwelcome <TEXT> — Atur welcome message.\\n/getwelcome — Lihat welcome aktif.\\n"
+        "/setlogchannel <CHAT_ID> — Simpan ID channel log.\\n/setmaintenance <ON/OFF> — Mode maintenance.\\n"
+        "/botinfo — Informasi bot.\\n\\n"
+        "<b>6. Statistics &amp; Monitoring</b>\\n"
+        "/stats — Statistik keseluruhan.\\n/uptime — Durasi bot aktif.\\n/ping — Respons bot.\\n"
+        "/system — CPU/RAM jika psutil tersedia.\\n/activity — Ringkasan aktivitas.\\n/logs — Info log hosting.\\n\\n"
+        "<b>7. Maintenance &amp; Database</b>\\n"
+        "/backup — Buat dan kirim backup SQLite.\\n/dbstats — Statistik database.\\n"
+        "/dbcheck — Integrity check.\\n/health — Pemeriksaan kesehatan."
     )
-
 
 async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
@@ -348,7 +358,13 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
             raise ValueError("Unsupported Telegram media type")
 
         code = secrets.token_urlsafe(9)
-        storage.save_file(code, file_id, file_type, forwarded.caption)
+        media = msg.document or msg.video or msg.audio or (msg.photo[-1] if msg.photo else None)
+        storage.save_file(
+            code, file_id, file_type, forwarded.caption,
+            owner_id=update.effective_user.id,
+            file_name=getattr(media, "file_name", None),
+            file_size=getattr(media, "file_size", None),
+        )
 
         username = BOT_USERNAME
         if not username:
@@ -371,6 +387,14 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ================= SUBSCRIPTION CALLBACK =================
 async def check_subscription_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+    storage.register_user(update.effective_user)
+    user_record = storage.get_user(update.effective_user.id)
+    if user_record and user_record["is_banned"]:
+        await query.answer("Akun diblokir.", show_alert=True)
+        return
+    if storage.get_setting("maintenance", "OFF") == "ON" and not is_admin(update):
+        await query.answer("Bot sedang maintenance.", show_alert=True)
+        return
     if not await subscription_gate(update, context):
         return
     await query.answer()
