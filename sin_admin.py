@@ -144,6 +144,9 @@ async def admin_confirm(update, context):
     if data.startswith("adm_del_file:"):
         code = data.split(":",1)[1]
         stored = db.get_file(code)
+        if db.file_is_batch_referenced(code):
+            await q.edit_message_text("File tidak dapat dihapus kerana masih digunakan oleh satu atau lebih batch.")
+            return
         if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
             try:
                 await context.bot.delete_message(chat_id=stored["storage_chat_id"], message_id=stored["storage_message_id"])
