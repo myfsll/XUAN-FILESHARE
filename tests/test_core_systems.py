@@ -19,7 +19,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    async def test_plain_start_opens_combined_district_menu(self):
+    async def test_plain_start_opens_welcome_menu_first(self):
         message = SimpleNamespace(reply_text=AsyncMock())
         user = SimpleNamespace(first_name="Tester", id=44)
         update = SimpleNamespace(
@@ -31,14 +31,17 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(appbot.storage, "list_required_channels", return_value=[]):
             await appbot.start(update, context)
         call = message.reply_text.await_args
-        self.assertIn("WELCOME TO SIN DISTRICT", call.args[0])
+        self.assertIn("WELCOME TO XUAN-FILESHARE", call.args[0])
         keyboard = call.kwargs["reply_markup"].inline_keyboard
-        callback_data = [button.callback_data for row in keyboard for button in row]
-        self.assertIn("district:list:0", callback_data)
-        self.assertIn("district:bulk", callback_data)
-        self.assertIn("district:history", callback_data)
-        self.assertIn("district:help", callback_data)
-        self.assertIn("district:fileshare", callback_data)
+        buttons = [row[0] for row in keyboard]
+        self.assertEqual(
+            [button.callback_data for button in buttons],
+            ["welcome:district", "welcome:fileshare", "welcome:report"],
+        )
+        self.assertEqual(
+            [button.style for button in buttons],
+            ["primary", "primary", "danger"],
+        )
 
     async def test_start_deep_link_still_delivers_file_without_welcome(self):
         message = SimpleNamespace(reply_text=AsyncMock())
