@@ -27,12 +27,12 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             message=message, effective_chat=SimpleNamespace(id=44),
             callback_query=None,
         )
-        context = SimpleNamespace(args=[], user_data={})
+        context = SimpleNamespace(args=[], user_data={}, bot=SimpleNamespace())
         with patch.object(appbot.storage, "list_required_channels", return_value=[]):
             await appbot.start(update, context)
-        kwargs = message.reply_text.await_args.kwargs
-        self.assertIn("Halo, selamat datang di SIN - FILE SHARE!", kwargs["text"])
-        keyboard = kwargs["reply_markup"].inline_keyboard
+        call = message.reply_text.await_args
+        self.assertIn("Halo, selamat datang di SIN - FILE SHARE!", call.args[0])
+        keyboard = call.kwargs["reply_markup"].inline_keyboard
         self.assertEqual(len(keyboard), 2)
         self.assertEqual([len(row) for row in keyboard], [1, 1])
         self.assertEqual([row[0].text for row in keyboard], ["REPORT BUG", "HELP / SUPPORT"])
@@ -69,7 +69,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             message=message, effective_chat=SimpleNamespace(id=44),
             callback_query=None,
         )
-        context = SimpleNamespace(args=["locked-code"], user_data={})
+        context = SimpleNamespace(args=["locked-code"], user_data={}, bot=SimpleNamespace())
         channel = {"chat_id": "-10099", "title": "Required", "join_url": "https://t.me/required"}
         with patch.object(appbot.storage, "list_required_channels", return_value=[channel]), \
              patch.object(appbot, "check_all_subscriptions", new=AsyncMock(return_value=[(channel, False)])), \
@@ -86,7 +86,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             effective_user=user, effective_message=message, message=message,
             effective_chat=SimpleNamespace(id=45), callback_query=None,
         )
-        context = SimpleNamespace(args=["b_locked-token"], user_data={})
+        context = SimpleNamespace(args=["b_locked-token"], user_data={}, bot=SimpleNamespace())
         channel = {"chat_id": "-10099", "title": "Required", "join_url": "https://t.me/required"}
         with patch.object(appbot.storage, "list_required_channels", return_value=[channel]), \
              patch.object(appbot, "check_all_subscriptions", new=AsyncMock(return_value=[(channel, False)])), \
