@@ -91,9 +91,10 @@ async def add_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    chat_id, join_url = context.args[0], context.args[1]
-    if not (chat_id.lstrip("-").isdigit() and join_url.startswith(("https://t.me/", "https://telegram.me/"))):
-        await update.message.reply_text("CHAT_ID atau JOIN_URL tidak valid.")
+    chat_id = context.args[0]
+    join_url = context.args[1] if len(context.args) > 1 else ""
+    if not chat_id.lstrip("-").isdigit():
+        await update.message.reply_text("CHAT_ID tidak valid.")
         return
 
     try:
@@ -103,6 +104,14 @@ async def add_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(
                 "Bot belum menjadi admin channel tersebut. Jadikan bot admin lalu ulangi."
             )
+            return
+        if not join_url:
+            if chat.username:
+                join_url = f"https://t.me/{chat.username}"
+            else:
+                join_url = await context.bot.export_chat_invite_link(chat_id)
+        if not join_url.startswith(("https://t.me/", "https://telegram.me/")):
+            await update.message.reply_text("JOIN_URL harus berupa tautan Telegram yang valid.")
             return
         storage.add_required_channel(chat_id, chat.title or str(chat_id), join_url)
         await update.message.reply_text(
@@ -171,11 +180,14 @@ async def test_channels(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ================= /START =================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if context.args:
+        context.user_data["pending_file_code"] = context.args[0]
     if not await subscription_gate(update, context):
         return
 
     if context.args:
         code = context.args[0]
+        context.user_data.pop("pending_file_code", None)
         data = storage.get_file(code)
         if not data:
             await update.message.reply_text("❌ Invalid or unavailable link.")
@@ -274,10 +286,36 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
     await query.answer()
     if not await subscription_gate(update, context):
         return
+
+    code = context.user_data.pop("pending_file_code", None)
+    if code:
+        data = storage.get_file(code)
+        if not data:
+            await query.edit_message_text("❌ Link file tidak ditemukan atau sudah tidak tersedia.")
+            return
+        try:
+            if data["file_type"] == "photo":
+                sent = await context.bot.send_photo(query.message.chat_id, data["file_id"], caption=data["caption"])
+            elif data["file_type"] == "video":
+                sent = await context.bot.send_video(query.message.chat_id, data["file_id"], caption=data["caption"])
+            elif data["file_type"] == "audio":
+                sent = await context.bot.send_audio(query.message.chat_id, data["file_id"], caption=data["caption"])
+            else:
+                sent = await context.bot.send_document(query.message.chat_id, data["file_id"], caption=data["caption"])
+            await context.bot.send_message(
+                query.message.chat_id,
+                "✅ Subscription verified. File berhasil dikirim.",
+            )
+            asyncio.create_task(auto_delete(context, query.message.chat_id, sent.message_id))
+            await query.edit_message_text("✅ Subscription verified. File berhasil dikirim.")
+        except TelegramError:
+            logger.exception("File delivery after subscription verification failed")
+            await query.edit_message_text("❌ Verifikasi berhasil, tetapi file gagal dikirim. Coba buka ulang link.")
+        return
+
     try:
         await query.edit_message_text(
-            "✅ <b>Subscription verified.</b>\n"
-            "Akses telah dibuka. Silakan kirim ulang link file atau gunakan /start.",
+            "✅ <b>Subscription verified.</b>\nAkses telah dibuka.",
             parse_mode=ParseMode.HTML,
         )
     except TelegramError:
