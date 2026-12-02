@@ -286,6 +286,11 @@ def database_stats():
         return {"integrity": integrity, "tables": tables, "path": DB_PATH}
 
 
+def file_is_batch_referenced(code):
+    with connection() as conn:
+        return conn.execute("SELECT 1 FROM batch_items WHERE file_code=? LIMIT 1", (code,)).fetchone() is not None
+
+
 def delete_file_if_unreferenced(code):
     with connection() as conn:
         used = conn.execute("SELECT 1 FROM batch_items WHERE file_code=? LIMIT 1", (code,)).fetchone()
