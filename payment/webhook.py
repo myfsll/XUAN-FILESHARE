@@ -1,4 +1,5 @@
 """KiPay webhook receiver with signature, replay, and server-side status checks."""
+import asyncio
 import hashlib
 import hmac
 import json
@@ -15,6 +16,24 @@ from payment import store
 logger = logging.getLogger("sin-kipay-webhook")
 _runner = None
 _application = None
+_testimonial_retry_task = None
+
+
+async def _testimonial_retry_loop(application):
+    """Retry durable FAILED publications after restart, with bounded attempts."""
+    while True:
+        try:
+            from payment import testimonials
+            for item in testimonials.list_retryable_publications():
+                try:
+                    await testimonials.publish_testimonial(application, item["order_ref"])
+                except Exception:
+                    logger.exception("Automatic testimonial retry failed for %s", item["order_ref"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Testimonial retry worker failed")
+        await asyncio.sleep(60)
 
 
 def verify_signature(raw_body, headers, secret, now=None, tolerance_seconds=300):
@@ -125,7 +144,7 @@ async def webhook_handler(request):
 
 
 async def start_webhook_server(application):
-    global _runner, _application
+    global _runner, _application, _testimonial_retry_task
     _application = application
     api_key = os.getenv("KIPAY_API_KEY", "").strip()
     secret = os.getenv("KIPAY_WEBHOOK_SECRET", "").strip()
@@ -140,11 +159,23 @@ async def start_webhook_server(application):
     port = int(os.getenv("KIPAY_WEBHOOK_PORT", "8080"))
     site = web.TCPSite(_runner, host, port)
     await site.start()
+    if _testimonial_retry_task is None or _testimonial_retry_task.done():
+        _testimonial_retry_task = asyncio.create_task(
+            _testimonial_retry_loop(application),
+            name="sin-district-testimonial-retry",
+        )
     logger.info("KiPay webhook listening on %s:%s/kipay/webhook", host, port)
 
 
 async def stop_webhook_server(application):
-    global _runner, _application
+    global _runner, _application, _testimonial_retry_task
+    if _testimonial_retry_task is not None:
+        _testimonial_retry_task.cancel()
+        try:
+            await _testimonial_retry_task
+        except asyncio.CancelledError:
+            pass
+        _testimonial_retry_task = None
     if _runner is not None:
         await _runner.cleanup()
         _runner = None
