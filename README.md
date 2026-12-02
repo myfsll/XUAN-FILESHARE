@@ -161,3 +161,62 @@ python bot.py
   <img src="https://img.shields.io/badge/🚀_Build-green?style=for-the-badge">
 </p>
 
+
+
+## SIN DISTRICT Store (new customer-facing module)
+
+The `feature/sin-district-store` branch adds a separate store module while retaining
+the existing FileShare upload, reusable-link, batch, Force Subscribe, and admin flows.
+
+Customer menu:
+- **LIST VIP** — product catalogue and product details
+- **STOK** — current availability
+- **BORONG VIP** — multi-product cart, quantity controls, checkout, and clear selection
+- **RIWAYAT ORDER** — previous orders and their tracker
+- **CARA ORDER**, **ABOUT**, **INFORMATION**, and **HELP CENTER**
+- **FILESHARE** — access to the existing file-sharing service
+
+Order tracker statuses include invoice creation, awaiting payment, payment verified,
+preparing access, delivering, completed, delivery failed, expired, cancelled, and
+payment failed. The tracker stores timestamped status events.
+
+Payment and fulfilment:
+- Checkout creates a KiPay QRIS invoice using the selected gateway.
+- The webhook verifies the signed event, fetches the transaction from KiPay, checks
+  the amount, and updates payment status idempotently.
+- A verified payment triggers a unique Telegram invite link for each purchased unit.
+  Links are limited to one member and expire after `DISTRICT_INVITE_TTL` seconds
+  (default 86400). The bot must be an administrator of each destination channel/group.
+- Failed invite creation is recorded, admin notifications are sent, and
+  `/district_retry <ORDER_REF>` retries delivery without regenerating links already
+  persisted for that order.
+- Finite stock is reserved at checkout and released on invoice failure, cancellation,
+  or verified expiry.
+- Voucher codes support fixed or percentage discounts.
+
+Configure:
+- `KIPAY_MODE=sandbox` or `KIPAY_MODE=production` explicitly.
+- Existing KiPay API key, webhook secret, public HTTPS webhook routing, and
+  `PAYMENT_GATEWAY=kipay` settings.
+- `DISTRICT_INVITE_TTL=86400` (optional; minimum 300 seconds).
+- Set the bot as admin in every Telegram channel/group used as a product destination.
+
+Admin commands:
+- `/district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI`
+- `/district_products`
+- `/district_stock <PRODUCT_ID> <STOK|-1>` (`-1` means unlimited)
+- `/district_orders`, `/district_order <ORDER_REF>`
+- `/district_voucher CODE percent|fixed VALUE [MIN_TOTAL]`
+- `/district_retry <ORDER_REF>`
+- `/district_testimonial <ORDER_REF>`
+
+Customers can use `/district` to reopen the store and `/order` to view their orders.
+The normal `/start` opens the combined SIN DISTRICT menu; existing FileShare deep links
+continue to be handled by the original `/start <file_code>` path.
+
+**Important:** product catalogue entries are not preloaded with invented inventory.
+An administrator must add the actual product destination chat IDs and verify bot admin
+permissions before selling. Live payment and public HTTPS webhook connectivity must be
+tested with the merchant's real KiPay project before production use. The KiPay sandbox
+credential previously returned “Project tidak ditemukan”; this store code does not
+resolve that external account/API-key issue.
