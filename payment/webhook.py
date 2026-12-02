@@ -91,20 +91,21 @@ async def webhook_handler(request):
 
     latest["event"] = event
     changed = store.update_payment_status(trx_id, latest, delivery_id=delivery_id)
-    if changed and verified_status in {"paid", "expired"}:
+    if verified_status in {"paid", "expired"}:
         try:
             import sin_district
             district_order = sin_district.get_order(local_order["order_ref"])
             if district_order and verified_status == "paid":
-                if district_order["status"] == "cancelled":
-                    await sin_district._notify_admins(
-                        _application,
-                        f"⚠️ Pembayaran masuk setelah order {local_order['order_ref']} dibatalkan. Perlu pemeriksaan/refund manual."
-                    )
-                else:
+                if district_order["status"] in {"cancelled", "expired"}:
+                    if changed:
+                        await sin_district._notify_admins(
+                            _application,
+                            f"⚠️ Pembayaran masuk setelah order {local_order['order_ref']} berstatus {district_order['status']}. Perlu pemeriksaan manual."
+                        )
+                elif district_order["status"] != "completed":
                     sin_district.mark_paid(local_order["order_ref"])
                     await sin_district.deliver_paid_order(_application, local_order["order_ref"])
-            elif district_order and verified_status == "expired":
+            elif district_order and verified_status == "expired" and changed:
                 sin_district.mark_expired(local_order["order_ref"])
         except Exception:
             logger.exception("SIN DISTRICT payment status handling failed for %s", local_order["order_ref"])
