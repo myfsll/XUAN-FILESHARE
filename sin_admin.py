@@ -370,7 +370,13 @@ async def broadcast_confirm(update, context):
     with connection() as conn:
         ids = [r[0] for r in conn.execute("SELECT user_id FROM broadcast_recipients WHERE run_id=? AND status='pending'", (run_id,)).fetchall()]
     ok = failed = 0
+    cancelled = False
     for uid in ids:
+        with connection() as conn:
+            state = conn.execute("SELECT status FROM broadcast_runs WHERE id=?", (run_id,)).fetchone()
+        if not state or state["status"] != "running":
+            cancelled = True
+            break
         try:
             await context.bot.send_message(uid, payload)
             ok += 1
@@ -389,8 +395,9 @@ async def broadcast_confirm(update, context):
             with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='failed' WHERE run_id=? AND user_id=?", (run_id,uid))
         await asyncio.sleep(0.05)
     with connection() as conn:
-        conn.execute("UPDATE broadcast_runs SET success=?,failed=?,status='completed',finished_at=CURRENT_TIMESTAMP WHERE id=?", (ok,failed,run_id))
-    await q.edit_message_text(f"Broadcast selesai. Berhasil: {ok}; gagal: {failed}.")
+        conn.execute("UPDATE broadcast_runs SET success=?,failed=?,status=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'",
+                     (ok,failed,"cancelled" if cancelled else "completed",run_id))
+    await q.edit_message_text(f"Broadcast {'dibatalkan' if cancelled else 'selesai'}. Berhasil: {ok}; gagal: {failed}.")
 
 
 async def cancelbroadcast(update, context):
