@@ -359,6 +359,16 @@ def get_order(order_ref, user_id=None):
         return result
 
 
+def get_order_by_qris_message(user_id, chat_id, message_id):
+    with db.connection() as conn:
+        row = conn.execute(
+            """SELECT order_ref FROM district_orders
+               WHERE user_id=? AND qris_chat_id=? AND qris_message_id=?""",
+            (int(user_id), int(chat_id), int(message_id)),
+        ).fetchone()
+    return get_order(row["order_ref"], user_id) if row else None
+
+
 def list_user_orders(user_id, limit=10):
     with db.connection() as conn:
         return [dict(r) for r in conn.execute(
@@ -1004,7 +1014,20 @@ async def callback(update, context):
         else:
             await q.answer()
         if action == "menu":
-            await show_shop_menu(update, context, True)
+            related_order = (
+                get_order_by_qris_message(q.from_user.id, q.message.chat_id, q.message.message_id)
+                if q.message.photo else None
+            )
+            if related_order and related_order.get("payment_message_id"):
+                await context.bot.edit_message_text(
+                    chat_id=related_order["qris_chat_id"],
+                    message_id=related_order["payment_message_id"],
+                    text="<b>SIN DISTRICT — DIGITAL STORE</b>\nPilih layanan toko yang ingin kamu gunakan.",
+                    reply_markup=_main_keyboard(),
+                    parse_mode=ParseMode.HTML,
+                )
+            else:
+                await show_shop_menu(update, context, True)
         elif action == "listvip":
             context.user_data["district_cart_mode"] = "listvip"
             clear_cart(q.from_user.id, "listvip")
@@ -1035,9 +1058,19 @@ async def callback(update, context):
                 order = get_order(parts[2], q.from_user.id)
             kb = InlineKeyboardMarkup([
                 [_button("REFRESH STATUS", f"district:track:{parts[2]}", "primary")],
-                [_button("MENU TOKO", "district:menu")],
+                [_button("MENU TOKO", "district:menu", "danger")],
             ])
-            await _edit_message(q, format_order(order), kb)
+            if (q.message.photo and order.get("qris_message_id") == q.message.message_id
+                    and order.get("payment_message_id")):
+                await context.bot.edit_message_text(
+                    chat_id=order["qris_chat_id"],
+                    message_id=order["payment_message_id"],
+                    text=format_order(order),
+                    reply_markup=kb,
+                    parse_mode=ParseMode.HTML,
+                )
+            else:
+                await _edit_message(q, format_order(order), kb)
         elif action == "cancel" and len(parts) == 3:
             order_ref = parts[2]
             order = get_order(order_ref, q.from_user.id)

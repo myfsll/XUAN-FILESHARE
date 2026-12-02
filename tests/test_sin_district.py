@@ -32,6 +32,14 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertEqual(record["qris_message_id"], 456)
         self.assertEqual(record["payment_message_id"], 789)
 
+    def test_qris_message_lookup_is_scoped_to_owner_and_chat_message(self):
+        order = sin_district.create_order(12345, {str(self.product_id): 1})
+        sin_district.set_order_messages(order["order_ref"], 12345, 456, 789)
+        found = sin_district.get_order_by_qris_message(12345, 12345, 456)
+        self.assertEqual(found["order_ref"], order["order_ref"])
+        self.assertIsNone(sin_district.get_order_by_qris_message(99999, 12345, 456))
+        self.assertIsNone(sin_district.get_order_by_qris_message(12345, 12345, 457))
+
     def test_main_shop_menu_uses_required_button_styles(self):
         rows = sin_district._main_keyboard().inline_keyboard
         self.assertEqual([row[0].style for row in rows], [
