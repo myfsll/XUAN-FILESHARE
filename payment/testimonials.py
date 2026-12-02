@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
+from telegram.error import NetworkError, TelegramError
 from telegram.ext import CommandHandler, CallbackQueryHandler
 
 import sin_fileshare_db as db
@@ -164,6 +164,22 @@ async def publish_testimonial(application, order_ref):
             disable_web_page_preview=True,
             reply_markup=keyboard,
         )
+    except NetworkError as exc:
+        # A timeout can occur after Telegram accepted the message. Do not retry
+        # automatically because that could create a duplicate public post.
+        with db.connection() as conn:
+            conn.execute(
+                """UPDATE district_testimonial_publications
+                   SET status='UNKNOWN',last_error=?,updated_at=CURRENT_TIMESTAMP
+                   WHERE order_ref=? AND status='SENDING'""",
+                (str(exc)[:1000], str(order_ref)),
+            )
+        logger.exception("Ambiguous Telegram result for testimonial %s", order_ref)
+        await _notify_admins(
+            application,
+            f"⚠️ Status publikasi testimoni {order_ref} tidak pasti karena gangguan jaringan. Periksa channel terlebih dahulu; jangan retry sebelum memastikan pesan belum terkirim.",
+        )
+        return False
     except Exception as exc:
         with db.connection() as conn:
             conn.execute(
@@ -332,6 +348,11 @@ async def retry_testimonial(update, context):
     existing = get_publication(order_ref)
     if existing and (existing["status"] == "PUBLISHED" or existing["telegram_message_id"]):
         await update.effective_message.reply_text("Testimoni order ini sudah dipublikasikan. Tidak ada postingan baru dibuat.")
+        return
+    if existing and existing["status"] in {"UNKNOWN", "SENDING"}:
+        await update.effective_message.reply_text(
+            "Status pengiriman belum dapat dipastikan. Periksa channel terlebih dahulu; retry otomatis diblokir untuk mencegah postingan ganda."
+        )
         return
     if order["status"] in {"cancelled", "expired", "payment_failed", "creating_payment", "awaiting_payment"}:
         await update.effective_message.reply_text("Status order tidak memenuhi syarat publikasi.")
