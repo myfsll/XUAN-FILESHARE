@@ -279,6 +279,17 @@ def cancel_order(order_ref, user_id):
         return True
 
 
+def mark_payment_failed(order_ref, note=""):
+    with db.connection() as conn:
+        row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
+        if not row or row["status"] != "creating_payment":
+            return False
+        conn.execute("UPDATE district_orders SET status='payment_failed',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
+        _release_reserved_stock(conn, order_ref)
+        _event(conn, order_ref, "payment_failed", note or "Pembuatan invoice gagal.")
+        return True
+
+
 def mark_expired(order_ref):
     with db.connection() as conn:
         row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
@@ -479,6 +490,8 @@ async def _checkout(query, context):
         await query.message.reply_photo(photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=kb)
         await query.edit_message_text(f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.", parse_mode=ParseMode.HTML)
     except (ValueError, KipayError, TelegramError) as exc:
+        if order:
+            mark_payment_failed(order["order_ref"], str(exc))
         logger.exception("District checkout failed")
         await query.edit_message_text(
             "❌ Checkout belum berhasil dibuat. Tidak ada akses produk yang dikirim.\n"
