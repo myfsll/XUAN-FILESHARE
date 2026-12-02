@@ -331,15 +331,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    welcome_text = storage.get_setting("welcome_text") or (
-        "Halo, selamat datang di SIN - FILE SHARE!\\n\\n"
-        "Nikmati layanan berbagi file melalui Telegram dengan mudah, cepat, dan praktis.\\n\\n"
-        "Gunakan bot ini untuk mengakses file yang dibagikan melalui link SIN - FILE SHARE.\\n\\n"
-        "Untuk membuka toko digital SIN DISTRICT, gunakan /district.\\n\\n"
-        "Jika menemukan kendala atau bug, silakan hubungi layanan support kami.\\n\\n"
-        "Selamat menggunakan SIN - FILE SHARE!"
-    )
-    await update.message.reply_text(welcome_text, reply_markup=welcome_keyboard())
+    # Plain /start opens the combined SIN DISTRICT customer menu.
+    # FileShare deep-link delivery remains handled by the original code above.
+    import sin_district
+    await sin_district.show_home(update, context)
 
 
 # ================= FILE UPLOAD =================
