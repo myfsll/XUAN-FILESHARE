@@ -14,7 +14,7 @@ def connection():
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=30000")
         conn.execute("PRAGMA foreign_keys=ON")
         yield conn
         conn.commit()
@@ -24,6 +24,7 @@ def connection():
 
 def init_db():
     with connection() as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("""CREATE TABLE IF NOT EXISTS shared_files (
             code TEXT PRIMARY KEY,
             file_id TEXT NOT NULL,
