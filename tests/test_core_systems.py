@@ -2,7 +2,7 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import AsyncMock, SimpleNamespace
+from unittest.mock import AsyncMock, SimpleNamespace, patch
 
 import sin_fileshare_db as db
 import bot as appbot
@@ -19,7 +19,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             callback_query=None,
         )
         context = SimpleNamespace(args=[], user_data={})
-        with unittest.mock.patch.object(appbot.storage, "list_required_channels", return_value=[]):
+        with patch.object(appbot.storage, "list_required_channels", return_value=[]):
             await appbot.start(update, context)
         kwargs = message.reply_text.await_args.kwargs
         self.assertIn("Halo, selamat datang di SIN - FILE SHARE!", kwargs["text"])
@@ -28,6 +28,29 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([len(row) for row in keyboard], [1, 1])
         self.assertEqual([row[0].text for row in keyboard], ["REPORT BUG", "HELP / SUPPORT"])
         self.assertTrue(all(row[0].url == "https://t.me/sinserviceorder" for row in keyboard))
+
+    async def test_start_deep_link_still_delivers_file_without_welcome(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        user = SimpleNamespace(first_name="Tester", id=44)
+        update = SimpleNamespace(
+            effective_user=user, effective_message=message,
+            message=message, effective_chat=SimpleNamespace(id=44),
+            callback_query=None,
+        )
+        bot = SimpleNamespace(
+            send_document=AsyncMock(return_value=SimpleNamespace(message_id=777)),
+            send_message=AsyncMock(),
+        )
+        context = SimpleNamespace(
+            args=["reusable-code"], user_data={}, bot=bot,
+        )
+        file_data = {"file_id": "telegram-file-id", "file_type": "document", "caption": "sample"}
+        with patch.object(appbot.storage, "list_required_channels", return_value=[]), \
+             patch.object(appbot.storage, "get_file", return_value=file_data), \
+             patch.object(appbot, "auto_delete", new=AsyncMock()):
+            await appbot.start(update, context)
+        bot.send_document.assert_awaited_once_with(44, "telegram-file-id", caption="sample")
+        self.assertNotIn("Halo, selamat datang", message.reply_text.await_args.args[0])
 
     async def test_admin_help_denies_non_admin(self):
         message = SimpleNamespace(reply_text=AsyncMock())
