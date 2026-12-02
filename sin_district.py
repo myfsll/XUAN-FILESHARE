@@ -45,8 +45,12 @@ def init_db():
             payment_trx_id TEXT UNIQUE, voucher_code TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            paid_at TEXT, completed_at TEXT, admin_note TEXT
+            paid_at TEXT, completed_at TEXT, admin_note TEXT,
+            stock_released INTEGER NOT NULL DEFAULT 0
         )""")
+        order_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_orders)")}
+        if "stock_released" not in order_columns:
+            conn.execute("ALTER TABLE district_orders ADD COLUMN stock_released INTEGER NOT NULL DEFAULT 0")
         conn.execute("""CREATE TABLE IF NOT EXISTS district_order_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             order_ref TEXT NOT NULL REFERENCES district_orders(order_ref),
@@ -176,6 +180,13 @@ def create_order(user_id, cart, voucher_code=None):
             (order_ref, int(user_id), subtotal, discount, total, voucher["code"] if voucher else None),
         )
         for product, qty in items:
+            if product["stock"] != -1:
+                reserved = conn.execute(
+                    "UPDATE district_products SET stock=stock-?,updated_at=CURRENT_TIMESTAMP WHERE product_id=? AND stock>=?",
+                    (qty, product["product_id"], qty),
+                ).rowcount
+                if not reserved:
+                    raise ValueError(f"Stok {product['name']} baru saja berubah. Ulangi checkout.")
             conn.execute(
                 """INSERT INTO district_order_items(order_ref,product_id,product_name,unit_price,quantity,chat_id)
                    VALUES(?,?,?,?,?,?)""",
@@ -239,6 +250,19 @@ def list_recent_orders(limit=20):
         ).fetchall()]
 
 
+def _release_reserved_stock(conn, order_ref):
+    order = conn.execute("SELECT stock_released FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
+    if not order or order["stock_released"]:
+        return
+    items = conn.execute("SELECT product_id,quantity FROM district_order_items WHERE order_ref=?", (str(order_ref),)).fetchall()
+    for item in items:
+        conn.execute(
+            "UPDATE district_products SET stock=CASE WHEN stock=-1 THEN -1 ELSE stock+? END WHERE product_id=?",
+            (item["quantity"], item["product_id"]),
+        )
+    conn.execute("UPDATE district_orders SET stock_released=1 WHERE order_ref=?", (str(order_ref),))
+
+
 def cancel_order(order_ref, user_id):
     with db.connection() as conn:
         row = conn.execute(
@@ -250,7 +274,19 @@ def cancel_order(order_ref, user_id):
             "UPDATE district_orders SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?",
             (str(order_ref),),
         )
+        _release_reserved_stock(conn, order_ref)
         _event(conn, order_ref, "cancelled", "Dibatalkan oleh pelanggan.")
+        return True
+
+
+def mark_expired(order_ref):
+    with db.connection() as conn:
+        row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
+        if not row or row["status"] != "awaiting_payment":
+            return False
+        conn.execute("UPDATE district_orders SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
+        _release_reserved_stock(conn, order_ref)
+        _event(conn, order_ref, "expired", "Invoice kedaluwarsa.")
         return True
 
 
@@ -570,8 +606,8 @@ async def deliver_paid_order(application, order_ref):
         with db.connection() as conn:
             for item in order["items"]:
                 conn.execute(
-                    "UPDATE district_products SET sold_count=sold_count+?,stock=CASE WHEN stock=-1 THEN -1 ELSE MAX(0,stock-?) END WHERE product_id=?",
-                    (item["quantity"], item["quantity"], item["product_id"]),
+                    "UPDATE district_products SET sold_count=sold_count+? WHERE product_id=?",
+                    (item["quantity"], item["product_id"]),
                 )
         _set_order_status(order_ref, "completed", "Invite link unik berhasil dibuat.")
         _create_testimonial(order)
