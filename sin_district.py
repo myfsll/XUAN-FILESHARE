@@ -446,8 +446,7 @@ def format_order(order):
 
 def _main_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🛍 LIST VIP", callback_data="district:list:0"),
-         InlineKeyboardButton("📦 STOK", callback_data="district:stock")],
+        [InlineKeyboardButton("🛍 LIST VIP", callback_data="district:list:0"),         InlineKeyboardButton("📦 STOK", callback_data="district:stock")],
         [InlineKeyboardButton("🧺 BORONG VIP", callback_data="district:bulk"),
          InlineKeyboardButton("🧾 RIWAYAT ORDER", callback_data="district:history")],
         [InlineKeyboardButton("📖 CARA ORDER", callback_data="district:howto"),
@@ -483,10 +482,30 @@ async def show_home(update, context, edit=False):
         "Digital access store — pilih layanan di bawah ini.\n\n"
         "Pilih List VIP untuk melihat katalog produk atau Borong VIP untuk membeli beberapa produk sekaligus."
     )
-    if edit:
-        await update.callback_query.edit_message_text(text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML)
+    if not edit:
+        await update.effective_message.reply_text(
+            text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
+        )
+        return
+
+    # Callback buttons can be attached to text messages or media messages
+    # (for example, the QRIS invoice photo). Edit the matching field instead
+    # of always calling edit_message_text, which fails on photo-only messages.
+    message = update.callback_query.message
+    if message.text is not None:
+        await message.edit_text(
+            text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
+        )
+    elif message.caption is not None:
+        await message.edit_caption(
+            caption=text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
+        )
     else:
-        await update.effective_message.reply_text(text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML)
+        # Service/media messages without text or caption cannot be edited
+        # into a text message; send the home menu as a new message instead.
+        await message.reply_text(
+            text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
+        )
 
 
 async def start(update, context):
