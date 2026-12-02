@@ -268,7 +268,7 @@ def cancel_order(order_ref, user_id):
         row = conn.execute(
             "SELECT * FROM district_orders WHERE order_ref=? AND user_id=?", (str(order_ref), int(user_id))
         ).fetchone()
-        if not row or row["status"] != "awaiting_payment":
+        if not row or row["status"] not in {"creating_payment", "awaiting_payment"}:
             return False
         conn.execute(
             "UPDATE district_orders SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?",
