@@ -33,7 +33,7 @@ async def begin(update, context, gate):
     if not await gate(update, context): return
     if context.user_data.get("sin_batch_upload") is not None:
         await update.effective_message.reply_text("Selesaikan atau batalkan sesi batch yang sedang berjalan."); return
-    context.user_data["sin_batch_upload"] = {"codes": [], "created": asyncio.get_running_loop().time()}
+    context.user_data["sin_batch_upload"] = {"codes": [], "created": asyncio.get_running_loop().time(), "owner_id": update.effective_user.id}
     await update.effective_message.reply_text("📦 Mode batch aktif. Kirim file satu per satu, lalu tekan FINISH UPLOAD.", reply_markup=upload_keyboard())
 
 async def capture(update, context, bot, gate, storage_channel_id):
@@ -73,6 +73,9 @@ async def action(update, context, bot, bot_username):
     q = update.callback_query
     await q.answer()
     session = context.user_data.get("sin_batch_upload")
+    if session and q.from_user.id != session["owner_id"]:
+        await q.answer("Sesi ini milik pengguna lain.", show_alert=True)
+        return
     if session and asyncio.get_running_loop().time() - session["created"] > 7200:
         context.user_data.pop("sin_batch_upload", None)
         session = None
