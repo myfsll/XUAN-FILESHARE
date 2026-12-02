@@ -28,6 +28,17 @@ async def deliver_file(bot, chat_id, item):
                 raise
             await asyncio.sleep(float(wait.retry_after) + 1)
 
+async def discard_session(session, bot):
+    for code in session.get("codes", []):
+        stored = db.get_file(code)
+        if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
+            try:
+                await bot.delete_message(chat_id=stored["storage_chat_id"], message_id=stored["storage_message_id"])
+            except TelegramError:
+                pass
+        db.delete_file_if_unreferenced(code)
+
+
 async def begin(update, context, gate):
     db.register_user(update.effective_user)
     user = db.get_user(update.effective_user.id)
@@ -46,6 +57,7 @@ async def capture(update, context, bot, gate, storage_channel_id):
     session = context.user_data.get("sin_batch_upload")
     if not session: return False
     if asyncio.get_running_loop().time() - session["created"] > 7200:
+        await discard_session(session, bot)
         context.user_data.pop("sin_batch_upload", None)
         await update.effective_message.reply_text("Sesi batch kedaluwarsa. Gunakan /createbatch untuk memulai lagi.")
         return True
@@ -84,15 +96,12 @@ async def action(update, context, bot, bot_username):
         return
     await q.answer()
     if session and asyncio.get_running_loop().time() - session["created"] > 7200:
+        await discard_session(session, bot)
         context.user_data.pop("sin_batch_upload", None)
         session = None
     if q.data == "sin_batch_cancel":
-        for code in session.get("codes", []) if session else []:
-            stored = db.get_file(code)
-            if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
-                try: await bot.delete_message(stored["storage_chat_id"], stored["storage_message_id"])
-                except TelegramError: pass
-            db.delete_file_if_unreferenced(code)
+        if session:
+            await discard_session(session, bot)
         context.user_data.pop("sin_batch_upload", None)
         await q.edit_message_text("Upload batch dibatalkan."); return
     if not session:
