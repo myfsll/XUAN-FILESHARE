@@ -85,7 +85,8 @@ def init_db():
         )""")
         cart_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_cart_items)")}
         if "updated_at" not in cart_columns:
-            conn.execute("ALTER TABLE district_cart_items ADD COLUMN updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP")
+            conn.execute("ALTER TABLE district_cart_items ADD COLUMN updated_at TEXT")
+            conn.execute("UPDATE district_cart_items SET updated_at=CURRENT_TIMESTAMP WHERE updated_at IS NULL")
 
 
 def _event(conn, order_ref, status, note=""):
