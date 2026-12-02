@@ -66,7 +66,8 @@ async def capture(update, context, bot, gate, storage_channel_id):
         media = msg.document or msg.video or msg.audio or (msg.photo[-1] if msg.photo else None)
         code = secrets.token_urlsafe(9)
         db.save_file(code, file_id, kind, forwarded.caption, owner_id=update.effective_user.id,
-                     file_name=getattr(media, "file_name", None), file_size=getattr(media, "file_size", None))
+                     file_name=getattr(media, "file_name", None), file_size=getattr(media, "file_size", None),
+                     storage_message_id=forwarded.message_id, storage_chat_id=storage_channel_id)
         session["codes"].append(code)
         await status.edit_text(f"✅ File diterima: {len(session['codes'])}/{limit}", reply_markup=upload_keyboard())
     except Exception:
@@ -86,6 +87,12 @@ async def action(update, context, bot, bot_username):
         context.user_data.pop("sin_batch_upload", None)
         session = None
     if q.data == "sin_batch_cancel":
+        for code in session.get("codes", []) if session else []:
+            stored = db.get_file(code)
+            if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
+                try: await bot.delete_message(stored["storage_chat_id"], stored["storage_message_id"])
+                except TelegramError: pass
+            db.delete_file_if_unreferenced(code)
         context.user_data.pop("sin_batch_upload", None)
         await q.edit_message_text("Upload batch dibatalkan."); return
     if not session:
