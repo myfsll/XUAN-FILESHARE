@@ -83,7 +83,8 @@ The repository includes a server-side KiPay adapter and a signed webhook receive
 
 Configure these hosting environment variables:
 
-- `KIPAY_MODE=sandbox` — sandbox-only test commands are enabled only in this mode.
+- `PAYMENT_GATEWAY=kipay` — selects the KiPay adapter.
+- `KIPAY_MODE=sandbox` — sandbox-only test/simulation commands are enabled only when explicitly set.
 - `KIPAY_API_KEY` — KiPay sandbox project API key.
 - `KIPAY_WEBHOOK_SECRET` — webhook signing secret from the KiPay project.
 - `KIPAY_BASE_URL=https://api.kipay.biz.id` — API base URL.
