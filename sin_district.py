@@ -758,7 +758,7 @@ async def _checkout_listvip(query, context, product_id):
             if payment:
                 await _edit_message(
                     query,
-                    format_order(existing) + "\\n\\nInvoice untuk tombol ini sudah pernah dibuat. Periksa status sebelum mencoba lagi.",
+                    format_order(existing) + "\n\nInvoice untuk tombol ini sudah pernah dibuat. Periksa status sebelum mencoba lagi.",
                     InlineKeyboardMarkup([
                         [_button("RIWAYAT / STATUS ORDER", f"district:track:{order['order_ref']}", "primary")],
                         [_button("MENU TOKO", "district:menu", "danger")],
@@ -803,11 +803,11 @@ async def _checkout_listvip(query, context, product_id):
             await _edit_message(query, "Status pesanan berubah sebelum QRIS ditampilkan. Hubungi admin jika perlu pemeriksaan.", InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]]), parse_mode=None)
             return
         caption = (
-            f"<b>SIN DISTRICT — QRIS INVOICE</b>\\n"
-            f"Order: <code>{order['order_ref']}</code>\\n"
-            f"Produk: <b>{html.escape(product['name'])}</b>\\n"
-            f"<b>Total bayar: Rp{int(invoice['amount']):,}</b>\\n"
-            f"Status: MENUNGGU PEMBAYARAN\\nKedaluwarsa: {html.escape(str(invoice.get('expires_at') or '-'))}\\n\\n"
+            f"<b>SIN DISTRICT — QRIS INVOICE</b>\n"
+            f"Order: <code>{order['order_ref']}</code>\n"
+            f"Produk: <b>{html.escape(product['name'])}</b>\n"
+            f"<b>Total bayar: Rp{int(invoice['amount']):,}</b>\n"
+            f"Status: MENUNGGU PEMBAYARAN\nKedaluwarsa: {html.escape(str(invoice.get('expires_at') or '-'))}\n\n"
             "Setelah pembayaran terverifikasi, akses akan dikirim otomatis."
         )
         from io import BytesIO
@@ -834,7 +834,7 @@ async def _checkout_listvip(query, context, product_id):
                 logger.warning("Could not remove QRIS after concurrent cancellation for %s", order["order_ref"], exc_info=True)
             await context.bot.edit_message_text(
                 chat_id=query.message.chat_id, message_id=instruction.message_id,
-                text="Permintaan pembatalan sedang diproses.\\n\\nSIN DISTRICT — DIGITAL STORE",
+                text="Permintaan pembatalan sedang diproses.\n\nSIN DISTRICT — DIGITAL STORE",
                 reply_markup=_main_keyboard(),
             )
     except (ValueError, KipayError, TelegramError) as exc:
@@ -933,7 +933,7 @@ async def _checkout(query, context, mode="bulk"):
                 logger.warning("Could not remove QRIS after concurrent cancellation for %s", order["order_ref"], exc_info=True)
             await context.bot.edit_message_text(
                 chat_id=query.message.chat_id, message_id=instruction.message_id,
-                text="Permintaan pembatalan sedang diproses.\\n\\nSIN DISTRICT — DIGITAL STORE",
+                text="Permintaan pembatalan sedang diproses.\n\nSIN DISTRICT — DIGITAL STORE",
                 reply_markup=_main_keyboard(),
             )
     except (ValueError, KipayError, TelegramError) as exc:
@@ -1091,7 +1091,7 @@ async def callback(update, context):
                     await context.bot.edit_message_text(
                         chat_id=qris_chat_id,
                         message_id=latest_order["payment_message_id"],
-                        text=f"<b>{html.escape(result_text)}</b>\\n\\n<b>SIN DISTRICT — DIGITAL STORE</b>\\nPilih layanan toko yang ingin kamu gunakan.",
+                        text=f"<b>{html.escape(result_text)}</b>\n\n<b>SIN DISTRICT — DIGITAL STORE</b>\nPilih layanan toko yang ingin kamu gunakan.",
                         reply_markup=_main_keyboard(),
                         parse_mode=ParseMode.HTML,
                     )
@@ -1101,7 +1101,7 @@ async def callback(update, context):
             if not edited:
                 await context.bot.send_message(
                     chat_id=q.message.chat_id,
-                    text=f"<b>{html.escape(result_text)}</b>\\n\\n<b>SIN DISTRICT — DIGITAL STORE</b>\\nPilih layanan toko yang ingin kamu gunakan.",
+                    text=f"<b>{html.escape(result_text)}</b>\n\n<b>SIN DISTRICT — DIGITAL STORE</b>\nPilih layanan toko yang ingin kamu gunakan.",
                     reply_markup=_main_keyboard(),
                     parse_mode=ParseMode.HTML,
                 )
@@ -1257,7 +1257,7 @@ async def admin_addproduct(update, context):
     parts = [p.strip() for p in raw.split("|", 3)]
     if len(parts) != 4:
         await update.effective_message.reply_text(
-            "Format: /district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI\\n"
+            "Format: /district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI\n"
             "Contoh: /district_addproduct 50000 | -100123456789 | VIP INDO | Akses komunitas digital"
         )
         return
@@ -1369,13 +1369,13 @@ def format_testimonial(order_ref):
     buyer_id = str(item["user_id"])
     masked_id = ("*" * max(0, len(buyer_id) - 4)) + buyer_id[-4:]
     return (
-        "<b>🔔 TESTIMONI TRANSAKSI — SIN DISTRICT</b>\\n"
-        f"Tanggal: {html.escape(item['created_at'])}\\n"
-        f"Buyer: {html.escape(item['buyer_name'] or 'Customer')}\\n"
-        f"ID Buyer: <code>{masked_id}</code>\\n"
-        f"Username: @{html.escape(item['username'] or '-')}\\n"
-        f"VIP: {html.escape(item['product_summary'])}\\n"
-        f"Jumlah: {item['quantity']}\\n"
+        "<b>🔔 TESTIMONI TRANSAKSI — SIN DISTRICT</b>\n"
+        f"Tanggal: {html.escape(item['created_at'])}\n"
+        f"Buyer: {html.escape(item['buyer_name'] or 'Customer')}\n"
+        f"ID Buyer: <code>{masked_id}</code>\n"
+        f"Username: @{html.escape(item['username'] or '-')}\n"
+        f"VIP: {html.escape(item['product_summary'])}\n"
+        f"Jumlah: {item['quantity']}\n"
         f"UUID Order: <code>{html.escape(item['order_ref'])}</code>"
     )
 
