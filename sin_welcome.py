@@ -76,8 +76,8 @@ async def show_welcome(update, context, edit=False):
         "Jika menemukan kendala atau bug, silakan gunakan REPORT BUG/CS.\n\n"
         "Selamat menggunakan XUAN-FILESHARE!"
     )
-    first_name = html.escape(getattr(update.effective_user, "first_name", None) or "Pengguna")
-    custom = str(custom).replace("{first_name}", first_name)
+    first_name = getattr(update.effective_user, "first_name", None) or "Pengguna"
+    custom = str(custom or "Halo, selamat datang di XUAN-FILESHARE!").replace("{first_name}", first_name)
     text = (
         "<b>WELCOME TO XUAN-FILESHARE</b>\n\n"
         f"{html.escape(custom)}\n\n"
