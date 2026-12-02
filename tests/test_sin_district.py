@@ -134,6 +134,32 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertEqual(sin_district.get_cart_items(1002, "listvip"), {})
         self.assertEqual(sin_district.get_cart_items(1001, "bulk"), {})
 
+    def test_listvip_and_bulk_keyboard_styles_and_actions(self):
+        product = sin_district.get_product(self.product_id)
+        list_rows = sin_district._listvip_keyboard([product], {})
+        list_callbacks = [
+            button.callback_data
+            for row in list_rows.inline_keyboard
+            for button in row
+        ]
+        self.assertEqual(list_rows.inline_keyboard[0][0].style, "primary")
+        self.assertIn("listvip:checkout", list_callbacks)
+        self.assertNotIn("bulk:clear", list_callbacks)
+        self.assertNotIn("district:clear", list_callbacks)
+        bulk_rows = sin_district._bulk_keyboard([product], {str(self.product_id): 1})
+        bulk_callbacks = [
+            button.callback_data
+            for row in bulk_rows.inline_keyboard
+            for button in row
+        ]
+        self.assertEqual(bulk_rows.inline_keyboard[0][0].style, "success")
+        clear_button = next(
+            button for row in bulk_rows.inline_keyboard for button in row
+            if button.callback_data == "bulk:clear"
+        )
+        self.assertEqual(clear_button.style, "danger")
+        self.assertIn("bulk:checkout", bulk_callbacks)
+
     def test_bulk_vip_toggle_and_clear_are_separate_from_listvip(self):
         second = sin_district.add_product("VIP KEDUA", "Produk kedua", 25000, "-100123456788")
         sin_district.toggle_cart_item(2001, "listvip", self.product_id)
