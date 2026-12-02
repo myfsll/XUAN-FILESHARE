@@ -58,6 +58,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
 
     def _application(self, send_message=None):
         return SimpleNamespace(bot=SimpleNamespace(
+            username="sin_district_bot",
             send_message=send_message or AsyncMock(return_value=SimpleNamespace(message_id=777))
         ))
 
