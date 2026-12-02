@@ -104,7 +104,19 @@ async def publish_testimonial(application, order_ref):
         return False
     channel_id = db.get_setting(CHANNEL_SETTING)
     if not channel_id:
-        logger.info("Testimonial channel not configured; order %s remains unpublished", order_ref)
+        with db.connection() as conn:
+            inserted = conn.execute(
+                """INSERT OR IGNORE INTO district_testimonial_publications(
+                       order_ref,status,last_error
+                   ) VALUES(?,'PENDING','Channel testimoni belum dikonfigurasi')""",
+                (str(order_ref),),
+            ).rowcount
+        logger.warning("Testimonial channel not configured; order %s remains pending", order_ref)
+        if inserted:
+            await _notify_admins(
+                application,
+                f"⚠️ Pembayaran SIN DISTRICT {order_ref} sudah PAID, tetapi channel testimoni belum diatur. Gunakan /settestichannel lalu /retrytestimoni {order_ref}.",
+            )
         return False
 
     with db.connection() as conn:
@@ -347,12 +359,17 @@ def register(app):
 
 
 def list_retryable_publications(limit=20):
+    if not db.get_setting(CHANNEL_SETTING):
+        return []
     with db.connection() as conn:
         return [
             dict(row) for row in conn.execute(
                 """SELECT order_ref FROM district_testimonial_publications
-                   WHERE status='FAILED' AND attempts < 10
-                     AND datetime(updated_at) <= datetime('now','-60 seconds')
+                   WHERE attempts < 10
+                     AND (
+                       (status='FAILED' AND datetime(updated_at) <= datetime('now','-60 seconds'))
+                       OR (status='PENDING' AND channel_id IS NULL)
+                     )
                    ORDER BY updated_at LIMIT ?""",
                 (int(limit),),
             ).fetchall()
