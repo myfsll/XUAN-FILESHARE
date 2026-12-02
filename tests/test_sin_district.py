@@ -54,7 +54,7 @@ class DistrictStoreTests(unittest.TestCase):
         record = sin_district.get_order(order["order_ref"], 12345)
         rendered = sin_district.format_order(record)
         self.assertIn("INVOICE GAGAL DIBUAT", rendered)
-        self.assertIn("❌ Menyiapkan invoice", rendered)
+        self.assertIn("❌ Membuat invoice", rendered)
         self.assertEqual(record["status"], "payment_failed")
         self.assertFalse(sin_district.mark_payment_failed(order["order_ref"], "duplicate"))
 
