@@ -78,6 +78,36 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("AKSES DIBATASI", message.reply_text.await_args.args[0])
         self.assertEqual(context.user_data["pending_file_code"], "locked-code")
 
+    async def test_batch_deep_link_is_gated_before_batch_lookup(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        user = SimpleNamespace(first_name="Tester", id=45)
+        update = SimpleNamespace(
+            effective_user=user, effective_message=message, message=message,
+            effective_chat=SimpleNamespace(id=45), callback_query=None,
+        )
+        context = SimpleNamespace(args=["b_locked-token"], user_data={})
+        channel = {"chat_id": "-10099", "title": "Required", "join_url": "https://t.me/required"}
+        with patch.object(appbot.storage, "list_required_channels", return_value=[channel]), \\
+             patch.object(appbot, "check_all_subscriptions", new=AsyncMock(return_value=[(channel, False)])), \\
+             patch.object(appbot.storage, "get_batch_by_token") as get_batch:
+            await appbot.start(update, context)
+        get_batch.assert_not_called()
+        self.assertEqual(context.user_data["pending_batch_token"], "b_locked-token")
+
+    async def test_banned_user_cannot_resolve_single_file_link(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        user = SimpleNamespace(first_name="Banned", id=46)
+        update = SimpleNamespace(
+            effective_user=user, effective_message=message, message=message,
+            effective_chat=SimpleNamespace(id=46), callback_query=None,
+        )
+        db.set_user_banned(46, True)
+        context = SimpleNamespace(args=["blocked-link"], user_data={})
+        with patch.object(appbot.storage, "get_file") as get_file:
+            await appbot.start(update, context)
+        get_file.assert_not_called()
+        self.assertIn("diblokir", message.reply_text.await_args.args[0])
+
     async def test_admin_help_denies_non_admin(self):
         message = SimpleNamespace(reply_text=AsyncMock())
         update = SimpleNamespace(effective_user=SimpleNamespace(id=999), effective_message=message)
