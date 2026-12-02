@@ -726,9 +726,16 @@ async def admin_addproduct(update, context):
         return
     try:
         price = int(parts[0])
-        pid = add_product(parts[2], parts[3], price, parts[1])
-        await update.effective_message.reply_text(f"Produk #{pid} berhasil ditambahkan.")
-    except (ValueError, Exception) as exc:
+        chat = await context.bot.get_chat(parts[1])
+        member = await context.bot.get_chat_member(chat.id, context.bot.id)
+        if getattr(member, "status", None) not in {"administrator", "creator"}:
+            raise ValueError("Bot harus menjadi admin pada channel/grup tujuan.")
+        if getattr(member, "status", None) != "creator" and not getattr(member, "can_invite_users", False):
+            raise ValueError("Bot harus memiliki izin membuat invite link.")
+        pid = add_product(parts[2], parts[3], price, str(chat.id))
+        await update.effective_message.reply_text(f"Produk #{pid} berhasil ditambahkan. Akses bot ke tujuan sudah diverifikasi.")
+    except Exception as exc:
+        logger.exception("District product creation failed")
         await update.effective_message.reply_text(f"Gagal menambahkan produk: {html.escape(str(exc))}")
 
 
