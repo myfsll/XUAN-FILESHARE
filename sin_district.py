@@ -715,12 +715,28 @@ async def callback(update, context):
         await q.edit_message_text("FILESHARE tetap tersedia. Kirim foto, video, audio, atau dokumen untuk membuat link berbagi.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MENU UTAMA", callback_data="district:home")]]))
 
 
+def _claim_delivery(order_ref):
+    """Atomically claim a paid order so webhook and manual refresh cannot deliver twice."""
+    with db.connection() as conn:
+        changed = conn.execute(
+            """UPDATE district_orders SET status='delivering',updated_at=CURRENT_TIMESTAMP
+               WHERE order_ref=? AND status IN ('preparing','delivery_failed')""",
+            (str(order_ref),),
+        ).rowcount
+        if changed:
+            _event(conn, order_ref, "delivering", "Sistem mengambil tugas pengiriman akses.")
+        return bool(changed)
+
+
 async def deliver_paid_order(application, order_ref):
-    """Create unique one-member invite links; idempotent after successful delivery."""
+    """Create unique one-member invite links with an atomic single-worker claim."""
     order = get_order(order_ref)
-    if not order or order["status"] not in {"preparing", "delivery_failed", "delivering"}:
+    if not order or order["status"] not in {"preparing", "delivery_failed"}:
         return
-    _set_order_status(order_ref, "delivering", "Pembayaran terverifikasi; membuat tautan akses.")
+    if not _claim_delivery(order_ref):
+        logger.info("Delivery already claimed or order is not payable: %s", order_ref)
+        return
+    order = get_order(order_ref)
     links = []
     expires_at = int(time.time()) + INVITE_TTL
     try:
@@ -791,11 +807,25 @@ async def retry_delivery(update, context):
         await update.effective_message.reply_text("Format: /district_retry <ORDER_REF>")
         return
     order = get_order(context.args[0])
-    if not order or order["status"] not in {"delivery_failed", "preparing", "delivering"}:
-        await update.effective_message.reply_text("Order tidak ditemukan atau tidak perlu retry.")
+    if not order:
+        await update.effective_message.reply_text("Order tidak ditemukan.")
+        return
+    if order["status"] == "delivering":
+        try:
+            started = datetime.strptime(order["updated_at"], "%Y-%m-%d %H:%M:%S")
+        except (TypeError, ValueError):
+            await update.effective_message.reply_text("Status pengiriman belum dapat dipastikan. Periksa log terlebih dahulu.")
+            return
+        if (datetime.now() - started).total_seconds() < 600:
+            await update.effective_message.reply_text("Order masih tercatat sedang diproses. Tunggu 10 menit sebelum retry untuk mencegah pengiriman ganda.")
+            return
+        _set_order_status(order["order_ref"], "delivery_failed", "Admin membuka ulang proses yang macet lebih dari 10 menit.")
+    elif order["status"] not in {"delivery_failed", "preparing"}:
+        await update.effective_message.reply_text("Order tidak berada pada status yang dapat dikirim ulang.")
         return
     await deliver_paid_order(context.application, order["order_ref"])
-    await update.effective_message.reply_text("Retry pengiriman dijalankan. Periksa status order.")
+    latest = get_order(order["order_ref"])
+    await update.effective_message.reply_text(f"Retry diproses. Status sekarang: {latest['status']}.")
 
 
 async def admin_addproduct(update, context):
