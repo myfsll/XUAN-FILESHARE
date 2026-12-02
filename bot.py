@@ -84,7 +84,7 @@ async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 async def add_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update):
         return
-    if len(context.args) < 2:
+    if len(context.args) < 1:
         await update.message.reply_text(
             "Format: /addchannel <CHAT_ID>\n"
             "Bot harus menjadi admin channel dan memiliki izin membuat invite link."
