@@ -660,7 +660,12 @@ async def _checkout(query, context, mode="bulk"):
     user_id = query.from_user.id
     cart = get_cart_items(user_id, mode)
     if not cart:
-        await query.answer("Pilih minimal satu produk sebelum checkout.", show_alert=True)
+        await _edit_message(
+            query,
+            "Keranjang masih kosong. Pilih minimal satu produk terlebih dahulu.",
+            _checkout_keyboard(mode),
+            parse_mode=None,
+        )
         return
     order = None
     invoice = None
@@ -799,7 +804,7 @@ async def callback(update, context):
             ok = cancel_order(parts[2], q.from_user.id)
             await _edit_message(q, "Pesanan dibatalkan." if ok else "Pesanan tidak dapat dibatalkan pada status saat ini.", _main_keyboard(), parse_mode=None)
         else:
-            await q.answer("Aksi tidak dikenal.", show_alert=True)
+            await _edit_message(q, "Aksi menu tidak dikenal.", _main_keyboard(), parse_mode=None)
 
     elif namespace == "listvip":
         if action == "select" and len(parts) == 3 and parts[2].isdigit():
@@ -807,16 +812,15 @@ async def callback(update, context):
             if not ok and message == "Produk tidak tersedia.":
                 await q.answer(message, show_alert=True)
                 return
-            if message.startswith("Produk sudah"):
-                await q.answer(message, show_alert=True)
-                return
+            # Repeated taps are idempotent: the DB uniqueness constraint keeps
+            # one row per user/mode/product and the UI simply stays selected.
             await _render_listvip(q, q.from_user.id)
         elif action == "checkout":
             await _checkout(q, context, "listvip")
         elif action == "back":
             await show_shop_menu(update, context, True)
         else:
-            await q.answer("Aksi LIST VIP tidak valid.", show_alert=True)
+            await _edit_message(q, "Aksi LIST VIP tidak valid.", _listvip_keyboard(_catalog_products(), get_cart_items(q.from_user.id, "listvip")), parse_mode=None)
 
     elif namespace == "bulk":
         if action == "toggle" and len(parts) == 3 and parts[2].isdigit():
@@ -831,7 +835,7 @@ async def callback(update, context):
         elif action == "back":
             await show_shop_menu(update, context, True)
         else:
-            await q.answer("Aksi BORONG VIP tidak valid.", show_alert=True)
+            await _edit_message(q, "Aksi BORONG VIP tidak valid.", _bulk_keyboard(_catalog_products(), get_cart_items(q.from_user.id, "bulk")), parse_mode=None)
 
 
 def _claim_delivery(order_ref):
