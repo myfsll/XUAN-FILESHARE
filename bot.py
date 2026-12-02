@@ -4,7 +4,9 @@ import os
 import secrets
 import sqlite3
 
-from telegram import Update
+from html import escape
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -37,6 +39,51 @@ logger = logging.getLogger("sin-file-share")
 
 def is_admin(update: Update) -> bool:
     return bool(update.effective_user and update.effective_user.id in ADMIN_IDS)
+
+
+def welcome_keyboard() -> InlineKeyboardMarkup:
+    """Two vertical support links shown only on the plain /start welcome."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("REPORT BUG", url="https://t.me/sinserviceorder")],
+        [InlineKeyboardButton("HELP / SUPPORT", url="https://t.me/sinserviceorder")],
+    ])
+
+
+def build_admin_help_text() -> str:
+    """List only admin commands registered in this bot."""
+    return (
+        "<b>SIN - FILE SHARE | ADMIN HELP</b>\n\n"
+        "<b>1. User Management</b>\n"
+        "Belum ada command admin pada kategori ini.\n\n"
+        "<b>2. File Management</b>\n"
+        "Belum ada command admin pada kategori ini.\n\n"
+        "<b>3. Force Subscribe Management</b>\n"
+        "/addchannel &lt;CHAT_ID&gt; — Tambah channel wajib; bot harus menjadi admin.\n"
+        "/delchannel &lt;CHAT_ID&gt; — Hapus channel wajib berdasarkan CHAT_ID.\n"
+        "/channels — Tampilkan daftar channel wajib.\n"
+        "/testchannels — Uji akses bot dan status admin pada setiap channel.\n\n"
+        "<b>4. Broadcast Management</b>\n"
+        "Belum ada command admin pada kategori ini.\n\n"
+        "<b>5. Bot Configuration</b>\n"
+        "Belum ada command admin pada kategori ini.\n\n"
+        "<b>6. Statistics &amp; Monitoring</b>\n"
+        "Belum ada command admin pada kategori ini.\n\n"
+        "<b>7. Maintenance &amp; Database</b>\n"
+        "Belum ada command admin pada kategori ini."
+    )
+
+
+async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        await update.effective_message.reply_text(
+            "⛔ Command /help ini hanya tersedia untuk admin."
+        )
+        return
+    await update.effective_message.reply_text(
+        build_admin_help_text(),
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
 
 
 async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -226,10 +273,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await update.message.reply_text(
-        f"👋 <b>Hello {update.effective_user.first_name}!</b>\n\n"
-        "<b>Welcome to SIN - FILE SHARE</b>\n"
-        "Upload a photo, video, audio, or document to generate a reusable link.",
-        parse_mode=ParseMode.HTML,
+        "Halo, selamat datang di SIN - FILE SHARE!\n\n"
+        "Nikmati layanan berbagi file melalui Telegram dengan mudah, cepat, dan praktis.\n\n"
+        "Gunakan bot ini untuk mengakses file yang dibagikan melalui link SIN - FILE SHARE.\n\n"
+        "Jika menemukan kendala atau bug, silakan hubungi layanan support kami.\n\n"
+        "Selamat menggunakan SIN - FILE SHARE!",
+        reply_markup=welcome_keyboard(),
     )
 
 
@@ -340,6 +389,7 @@ def main():
     app.add_handler(CommandHandler("delchannel", del_channel))
     app.add_handler(CommandHandler("channels", list_channels))
     app.add_handler(CommandHandler("testchannels", test_channels))
+    app.add_handler(CommandHandler("help", admin_help))
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(
         check_subscription_callback, pattern="^sin_check_subscription$"
