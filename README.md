@@ -71,10 +71,40 @@ Set these environment variables in your hosting panel:
 - `BOT_USERNAME`: bot username without `@` (optional; fetched automatically if omitted)
 - `CHANNEL_ID`: numeric ID of the private file-storage channel
 - `DELETE_AFTER`: seconds before deleting the delivered file from the user's chat (default: `7200`)
-- `ADMIN_IDS`: comma-separated Telegram numeric user IDs allowed to manage Force Subscribe
+- `ADMIN_IDS`: comma-separated Telegram numeric user IDs allowed to manage the bot
 - `SIN_DB_PATH`: optional SQLite path (default: `data/sin_fileshare.sqlite3`)
 
 The bot must be an administrator in the private storage channel. SQLite stores reusable file-link mappings and required-channel configuration across restarts.
+
+
+### User and batch management
+
+- `/createbatch` — start a private, per-user multi-file upload session
+- Upload files one by one, then use **ADD MORE FILES**, **FINISH UPLOAD**, or **CANCEL**
+- A batch link uses `?start=b_<token>`, remains reusable, and delivers items in upload order
+- Default batch limit is 20 files; admins can set 1–100 with `/setbatchlimit <NUMBER>`
+- Batch sessions expire after two hours; completed batch records persist in SQLite
+- Batch access is gated by Force Subscribe just like existing single-file links
+
+### Admin command groups
+
+Admin-only commands are registered in `sin_admin.py`. Use `/help` as an admin to see the live command list:
+- User: `/users`, `/userinfo`, `/ban`, `/unban`, `/banned`, `/userstats`
+- File: `/files`, `/fileinfo`, `/searchfile`, `/deletefile`, `/storage`, `/cleanup`
+- Batch: `/batches`, `/batchinfo`, `/deletebatch`, `/searchbatch`, `/batch_stats`, `/setbatchlimit`
+- Broadcast: `/broadcast <TEXT>`, `/cancelbroadcast`, `/broadcaststats`
+- Configuration: `/setwelcome`, `/getwelcome`, `/setlogchannel`, `/setmaintenance`, `/botinfo`
+- Monitoring: `/stats`, `/uptime`, `/ping`, `/system`, `/activity`, `/logs`
+- Database: `/backup`, `/dbstats`, `/dbcheck`, `/health`
+
+Notes:
+- `/broadcast` currently supports text payloads only and requires confirmation. FloodWait is retried; delivery results are recorded.
+- `/setlogchannel` stores the configured ID, but automatic forwarding of logs is not yet wired.
+- `/storage` reports file sizes recorded from uploaded Telegram metadata; it is not a Telegram cloud-storage quota measurement.
+- `/deletefile` removes a database index only. It does not delete the original Telegram storage-channel message because message IDs are not yet stored.
+- `/cleanup` is conservative and does not purge files or active links.
+- A hosting restart command is intentionally not exposed because restart behavior depends on the hosting supervisor.
+- Keep the hosting volume persistent so the SQLite database and backups survive container replacement.
 
 ### Force Subscribe admin commands
 
