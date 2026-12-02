@@ -27,6 +27,9 @@ async def begin(update, context, gate):
     user = db.get_user(update.effective_user.id)
     if user and user["is_banned"]:
         await update.effective_message.reply_text("⛔ Akun kamu diblokir dari penggunaan bot."); return
+    import bot as core
+    if db.get_setting("maintenance", "OFF") == "ON" and not core.is_admin(update):
+        await update.effective_message.reply_text("🛠 Bot sedang maintenance."); return
     if not await gate(update, context): return
     if context.user_data.get("sin_batch_upload") is not None:
         await update.effective_message.reply_text("Selesaikan atau batalkan sesi batch yang sedang berjalan."); return
@@ -36,7 +39,15 @@ async def begin(update, context, gate):
 async def capture(update, context, bot, gate, storage_channel_id):
     session = context.user_data.get("sin_batch_upload")
     if not session: return False
+    if asyncio.get_running_loop().time() - session["created"] > 7200:
+        context.user_data.pop("sin_batch_upload", None)
+        await update.effective_message.reply_text("Sesi batch kedaluwarsa. Gunakan /createbatch untuk memulai lagi.")
+        return True
     if not await gate(update, context): return True
+    limit = max(1, min(100, int(db.get_setting("batch_limit", "20"))))
+    if len(session["codes"]) >= limit:
+        await update.effective_message.reply_text(f"Batas {limit} file per batch tercapai. Tekan FINISH UPLOAD.")
+        return True
     msg = update.effective_message
     status = await msg.reply_text("⏳ Menyimpan file batch...")
     try:
@@ -62,6 +73,9 @@ async def action(update, context, bot, bot_username):
     q = update.callback_query
     await q.answer()
     session = context.user_data.get("sin_batch_upload")
+    if session and asyncio.get_running_loop().time() - session["created"] > 7200:
+        context.user_data.pop("sin_batch_upload", None)
+        session = None
     if q.data == "sin_batch_cancel":
         context.user_data.pop("sin_batch_upload", None)
         await q.edit_message_text("Upload batch dibatalkan."); return
@@ -81,7 +95,7 @@ async def action(update, context, bot, bot_username):
             username = (await bot.get_me()).username
         link = f"https://t.me/{username}?start={token}"
         await q.edit_message_text(
-            f"✅ <b>Batch berhasil dibuat</b>\\nBatch ID: <code>{batch_id}</code>\\nJumlah file: {len(session['codes'])}\\nLink reusable:\\n<code>{link}</code>",
+            f"✅ <b>Batch berhasil dibuat</b>\nBatch ID: <code>{batch_id}</code>\nJumlah file: {len(session['codes'])}\nLink reusable:\n<code>{link}</code>",
             parse_mode=ParseMode.HTML)
 
 async def deliver_batch(bot, context, chat_id, batch, user_id):
