@@ -331,10 +331,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    # Plain /start opens the combined SIN DISTRICT customer menu.
-    # FileShare deep-link delivery remains handled by the original code above.
-    import sin_district
-    await sin_district.show_home(update, context)
+    # Plain /start always opens the welcome landing page. FileShare deep
+    # links continue to be handled by the original delivery path above.
+    from sin_welcome import show_welcome
+    await show_welcome(update, context)
 
 
 # ================= FILE UPLOAD =================
@@ -650,6 +650,8 @@ def main():
     sin_admin.register(app)
     import sin_district
     sin_district.register(app)
+    import sin_welcome
+    sin_welcome.register(app)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(
         check_subscription_callback, pattern="^sin_check_subscription$"
