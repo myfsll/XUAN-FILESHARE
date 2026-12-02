@@ -49,8 +49,17 @@ def init_db():
             stock_released INTEGER NOT NULL DEFAULT 0
         )""")
         order_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_orders)")}
-        if "stock_released" not in order_columns:
-            conn.execute("ALTER TABLE district_orders ADD COLUMN stock_released INTEGER NOT NULL DEFAULT 0")
+        for name, declaration in {
+            "stock_released": "INTEGER NOT NULL DEFAULT 0",
+            "idempotency_key": "TEXT",
+            "qris_chat_id": "INTEGER",
+            "qris_message_id": "INTEGER",
+            "payment_message_id": "INTEGER",
+            "cancellation_requested_at": "TEXT",
+        }.items():
+            if name not in order_columns:
+                conn.execute(f"ALTER TABLE district_orders ADD COLUMN {name} {declaration}")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_district_orders_idempotency ON district_orders(idempotency_key) WHERE idempotency_key IS NOT NULL")
         conn.execute("""CREATE TABLE IF NOT EXISTS district_order_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             order_ref TEXT NOT NULL REFERENCES district_orders(order_ref),
@@ -227,10 +236,19 @@ def _voucher_discount(conn, code, subtotal):
     return min(subtotal, discount), v
 
 
-def create_order(user_id, cart, voucher_code=None):
+def create_order(user_id, cart, voucher_code=None, idempotency_key=None):
     if not cart:
         raise ValueError("Keranjang masih kosong.")
     with db.connection() as conn:
+        if idempotency_key:
+            existing = conn.execute(
+                "SELECT order_ref,subtotal,discount,total FROM district_orders WHERE idempotency_key=?",
+                (str(idempotency_key),),
+            ).fetchone()
+            if existing:
+                result = dict(existing)
+                result["reused"] = True
+                return result
         items = []
         subtotal = 0
         for raw_id, raw_qty in cart.items():
@@ -252,8 +270,11 @@ def create_order(user_id, cart, voucher_code=None):
         order_ref = "SD-" + secrets.token_hex(5).upper()
         total = subtotal - discount
         conn.execute(
-            "INSERT INTO district_orders(order_ref,user_id,subtotal,discount,total,status,voucher_code) VALUES(?,?,?,?,?,'creating_payment',?)",
-            (order_ref, int(user_id), subtotal, discount, total, voucher["code"] if voucher else None),
+            """INSERT INTO district_orders(
+                   order_ref,user_id,subtotal,discount,total,status,voucher_code,idempotency_key
+               ) VALUES(?,?,?,?,?,'creating_payment',?,?)""",
+            (order_ref, int(user_id), subtotal, discount, total,
+             voucher["code"] if voucher else None, idempotency_key),
         )
         for product, qty in items:
             if product["stock"] != -1:
@@ -269,20 +290,47 @@ def create_order(user_id, cart, voucher_code=None):
                 (order_ref, product["product_id"], product["name"], product["price"], qty, product["chat_id"]),
             )
         _event(conn, order_ref, "creating_payment", "Order dibuat; invoice sedang disiapkan.")
-        return {"order_ref": order_ref, "subtotal": subtotal, "discount": discount, "total": total}
+        return {"order_ref": order_ref, "subtotal": subtotal, "discount": discount, "total": total, "reused": False}
 
 
 def attach_payment(order_ref, response):
     trx_id = str(response["trx_id"])
+    order = _order(order_ref)
+    if not order:
+        raise ValueError("Pesanan tidak ditemukan.")
+    if order["status"] not in {"creating_payment", "cancellation_requested"}:
+        raise ValueError("Status pesanan tidak mengizinkan pemasangan invoice.")
+    payment_store.create_payment_order(
+        order_ref, int(order["user_id"]), int(order["total"]), response
+    )
+    with db.connection() as conn:
+        current = conn.execute(
+            "SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)
+        ).fetchone()
+        if not current or current["status"] not in {"creating_payment", "cancellation_requested"}:
+            raise ValueError("Status pesanan berubah saat invoice dibuat.")
+        next_status = "cancellation_requested" if current["status"] == "cancellation_requested" else "awaiting_payment"
+        conn.execute(
+            """UPDATE district_orders SET payment_trx_id=?,status=?,updated_at=CURRENT_TIMESTAMP
+               WHERE order_ref=?""",
+            (trx_id, next_status, order_ref),
+        )
+        _event(conn, order_ref, next_status,
+               "Invoice dibuat saat pembatalan sedang diminta." if next_status == "cancellation_requested"
+               else "Invoice QRIS berhasil dibuat.")
+
+
+def set_order_messages(order_ref, chat_id, qris_message_id=None, payment_message_id=None):
     with db.connection() as conn:
         conn.execute(
-            "UPDATE district_orders SET payment_trx_id=?,status='awaiting_payment',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?",
-            (trx_id, order_ref),
+            """UPDATE district_orders SET
+                 qris_chat_id=COALESCE(?,qris_chat_id),
+                 qris_message_id=COALESCE(?,qris_message_id),
+                 payment_message_id=COALESCE(?,payment_message_id),
+                 updated_at=CURRENT_TIMESTAMP
+               WHERE order_ref=?""",
+            (chat_id, qris_message_id, payment_message_id, str(order_ref)),
         )
-        _event(conn, order_ref, "awaiting_payment", "Invoice QRIS berhasil dibuat.")
-    payment_store.create_payment_order(
-        order_ref, int(_order(order_ref)["user_id"]), int(_order(order_ref)["total"]), response
-    )
 
 
 def _order(order_ref):
@@ -340,25 +388,33 @@ def _release_reserved_stock(conn, order_ref):
 
 
 def cancel_order(order_ref, user_id):
+    """Record a cancellation request; never claim the gateway invoice is void."""
     with db.connection() as conn:
         row = conn.execute(
-            "SELECT * FROM district_orders WHERE order_ref=? AND user_id=?", (str(order_ref), int(user_id))
+            "SELECT * FROM district_orders WHERE order_ref=? AND user_id=?",
+            (str(order_ref), int(user_id)),
         ).fetchone()
         if not row or row["status"] not in {"creating_payment", "awaiting_payment"}:
             return False
-        conn.execute(
-            "UPDATE district_orders SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?",
-            (str(order_ref),),
-        )
-        _release_reserved_stock(conn, order_ref)
-        _event(conn, order_ref, "cancelled", "Dibatalkan oleh pelanggan.")
-        return True
+        changed = conn.execute(
+            """UPDATE district_orders
+               SET status='cancellation_requested',
+                   cancellation_requested_at=CURRENT_TIMESTAMP,
+                   updated_at=CURRENT_TIMESTAMP
+               WHERE order_ref=? AND user_id=?
+                 AND status IN ('creating_payment','awaiting_payment')""",
+            (str(order_ref), int(user_id)),
+        ).rowcount
+        if changed:
+            _event(conn, order_ref, "cancellation_requested",
+                   "Pelanggan meminta pembatalan; menunggu konfirmasi status gateway KiPay.")
+        return bool(changed)
 
 
 def mark_payment_failed(order_ref, note=""):
     with db.connection() as conn:
         row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
-        if not row or row["status"] != "creating_payment":
+        if not row or row["status"] not in {"creating_payment", "cancellation_requested"}:
             return False
         conn.execute("UPDATE district_orders SET status='payment_failed',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
         _release_reserved_stock(conn, order_ref)
@@ -369,7 +425,7 @@ def mark_payment_failed(order_ref, note=""):
 def mark_expired(order_ref):
     with db.connection() as conn:
         row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
-        if not row or row["status"] != "awaiting_payment":
+        if not row or row["status"] not in {"awaiting_payment", "cancellation_requested"}:
             return False
         conn.execute("UPDATE district_orders SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
         _release_reserved_stock(conn, order_ref)
@@ -451,13 +507,15 @@ def _progress(status):
     ]
     mapping = {
         "creating_payment": 2, "payment_failed": 2,
-        "awaiting_payment": 3, "cancelled": 3, "expired": 3,
+        "awaiting_payment": 3, "cancellation_requested": 3,
+        "cancelled": 3, "expired": 3,
         "paid": 4, "preparing": 5, "delivery_failed": 6,
         "delivering": 6, "completed": 7,
     }
     current = mapping.get(status, 1)
     terminal_marks = {
-        "payment_failed": "❌", "cancelled": "⛔", "expired": "⌛",
+        "payment_failed": "❌", "cancellation_requested": "⚠️",
+        "cancelled": "⛔", "expired": "⌛",
         "delivery_failed": "⚠️",
     }
     lines = []
@@ -481,6 +539,7 @@ def format_order(order):
         "creating_payment": "MENYIAPKAN INVOICE",
         "payment_failed": "INVOICE GAGAL DIBUAT",
         "awaiting_payment": "MENUNGGU PEMBAYARAN",
+        "cancellation_requested": "PEMBATALAN DIMINTA — MENUNGGU KONFIRMASI GATEWAY",
         "paid": "PEMBAYARAN BERHASIL",
         "preparing": "SEDANG MENYIAPKAN AKSES",
         "delivering": "SEDANG MENGIRIM AKSES",
@@ -529,11 +588,11 @@ def _button(text, callback_data, style=None):
 
 def _main_keyboard():
     return InlineKeyboardMarkup([
-        [_button("LIST VIP", "district:listvip", "primary")],
-        [_button("BORONG VIP", "district:bulk_vip", "primary")],
-        [_button("RIWAYAT ORDER", "district:history")],
-        [_button("HELP / CUSTOMER SERVICE", "district:help")],
-        [_button("KEMBALI KE WELCOME", "welcome:home")],
+        [_button("LIST VIP", "district:listvip", "success")],
+        [_button("BORONG VIP", "district:bulk_vip", "success")],
+        [_button("RIWAYAT ORDER", "district:history", "danger")],
+        [_button("HELP / CUSTOMER SERVICE", "district:help", "danger")],
+        [_button("KEMBALI KE WELCOME", "welcome:home", "danger")],
     ])
 
 
@@ -577,15 +636,12 @@ def _catalog_text(title, products, selected, total, mode):
     return "\n".join(lines)
 
 
-def _listvip_keyboard(products, selected):
+def _listvip_keyboard(products, selected=None):
     rows = []
     for p in products:
-        pid = str(p["product_id"])
-        chosen = pid in selected
-        label = ("✓ " if chosen else "") + f"{p['name']} — Rp{p['price']:,}"
-        rows.append([_button(label[:60], f"listvip:select:{pid}", "success" if chosen else "primary")])
-    rows.append([_button("LANJUT CHECKOUT", "listvip:checkout", "success")])
-    rows.append([_button("KEMBALI", "listvip:back")])
+        label = f"{p['name']} — Rp{p['price']:,}"
+        rows.append([_button(label[:60], f"listvip:select:{p['product_id']}", "success")])
+    rows.append([_button("KEMBALI", "listvip:back", "danger")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -599,7 +655,7 @@ def _bulk_keyboard(products, selected):
     rows.extend([
         [_button("KOSONGKAN PILIHAN", "bulk:clear", "danger")],
         [_button("LANJUT CHECKOUT", "bulk:checkout", "success")],
-        [_button("KEMBALI", "bulk:back")],
+        [_button("KEMBALI", "bulk:back", "danger")],
     ])
     return InlineKeyboardMarkup(rows)
 
@@ -664,7 +720,7 @@ def _checkout_keyboard(mode):
     back = "listvip:back" if mode == "listvip" else "bulk:back"
     return InlineKeyboardMarkup([
         [_button("LANJUT CHECKOUT", f"{mode}:checkout", "success")],
-        [_button("KEMBALI KE KATALOG", back)],
+        [_button("KEMBALI KE KATALOG", back, "danger")],
     ])
 
 
@@ -682,6 +738,105 @@ async def _show_cart(query, user_id, mode):
         lines.extend(["", f"<b>Total: Rp{total:,}</b>"])
         text = "\n".join(lines)
     await _edit_message(query, text, _checkout_keyboard(mode))
+
+
+async def _checkout_listvip(query, context, product_id):
+    """Create a single-product order and invoice directly from LIST VIP."""
+    user_id = query.from_user.id
+    product = get_product(product_id)
+    if not product or not product["active"] or product["stock"] == 0:
+        await _render_listvip(query, user_id)
+        return
+    key = f"listvip:{user_id}:{query.message.message_id}:{product_id}"
+    order = None
+    invoice = None
+    try:
+        order = create_order(user_id, {str(product_id): 1}, idempotency_key=key)
+        if order.get("reused"):
+            existing = get_order(order["order_ref"], user_id)
+            payment = payment_store.get_payment_by_ref(order["order_ref"])
+            if payment:
+                await _edit_message(
+                    query,
+                    format_order(existing) + "\\n\\nInvoice untuk tombol ini sudah pernah dibuat. Periksa status sebelum mencoba lagi.",
+                    InlineKeyboardMarkup([
+                        [_button("RIWAYAT / STATUS ORDER", f"district:track:{order['order_ref']}", "primary")],
+                        [_button("MENU TOKO", "district:menu", "danger")],
+                    ]),
+                )
+            else:
+                await _edit_message(
+                    query,
+                    "Pesanan dari tombol ini sedang atau sudah pernah diproses. Tidak dibuatkan order kedua. Buka katalog baru untuk pesanan baru.",
+                    InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]]),
+                    parse_mode=None,
+                )
+            return
+        gateway = get_gateway()
+        mode = os.getenv("KIPAY_MODE", "").strip().lower()
+        if mode not in {"sandbox", "production"}:
+            raise KipayError("KIPAY_MODE harus diatur eksplisit ke sandbox atau production.")
+        invoice = await gateway.create_transaction(order["total"], order["order_ref"])
+        trx_id = str(invoice.get("trx_id", ""))
+        if mode == "sandbox" and (str(invoice.get("mode", "")).lower() != "sandbox" or not trx_id.startswith("SBX-")):
+            raise KipayError("Gateway tidak mengembalikan transaksi sandbox yang valid.")
+        if mode == "production" and (str(invoice.get("mode", "")).lower() == "sandbox" or trx_id.startswith("SBX-")):
+            raise KipayError("Transaksi sandbox ditolak karena KIPAY_MODE=production.")
+        if int(invoice.get("amount") or 0) < order["total"]:
+            raise KipayError("Nominal invoice lebih kecil dari total order.")
+        attach_payment(order["order_ref"], invoice)
+        latest_order = _order(order["order_ref"])
+        if latest_order and latest_order["status"] == "cancellation_requested":
+            await _notify_admins(context.application, f"Invoice KiPay {order['order_ref']} dibuat ketika pembatalan sedang diminta. Invoice belum dapat dibatalkan otomatis.")
+            await _edit_message(
+                query,
+                "Permintaan pembatalan sudah tercatat. Invoice tidak ditampilkan dan status menunggu konfirmasi KiPay; integrasi ini belum mendukung void invoice.",
+                InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]]),
+                parse_mode=None,
+            )
+            return
+        clear_cart(user_id, "listvip")
+        qr = await gateway.get_qr_png(trx_id)
+        caption = (
+            f"<b>SIN DISTRICT — QRIS INVOICE</b>\\n"
+            f"Order: <code>{order['order_ref']}</code>\\n"
+            f"Produk: <b>{html.escape(product['name'])}</b>\\n"
+            f"<b>Total bayar: Rp{int(invoice['amount']):,}</b>\\n"
+            f"Status: MENUNGGU PEMBAYARAN\\nKedaluwarsa: {html.escape(str(invoice.get('expires_at') or '-'))}\\n\\n"
+            "Setelah pembayaran terverifikasi, akses akan dikirim otomatis."
+        )
+        from io import BytesIO
+        photo = BytesIO(qr)
+        photo.name = "sin-district-qris.png"
+        kb = InlineKeyboardMarkup([
+            [_button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary")],
+            [_button("BATALKAN PESANAN DAN MENU TOKO", f"district:cancel:{order['order_ref']}", "danger")],
+            [_button("MENU TOKO", "district:menu", "danger")],
+        ])
+        qris_message = await query.message.reply_photo(
+            photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=kb
+        )
+        set_order_messages(order["order_ref"], query.message.chat_id, qris_message_id=qris_message.message_id)
+        instruction = await query.edit_message_text(
+            f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
+            parse_mode=ParseMode.HTML,
+        )
+        set_order_messages(order["order_ref"], query.message.chat_id, payment_message_id=instruction.message_id)
+    except (ValueError, KipayError, TelegramError) as exc:
+        if order and invoice is None:
+            mark_payment_failed(order["order_ref"], str(exc))
+        logger.exception("Direct LIST VIP payment failed")
+        if order and invoice is not None:
+            await _notify_admins(context.application, f"QRIS gagal ditampilkan untuk {order['order_ref']} ({invoice.get('trx_id', '-')}); periksa status KiPay.")
+            message = f"Invoice <code>{order['order_ref']}</code> sudah dibuat, tetapi QRIS gagal ditampilkan. Jangan membuat pembayaran kedua."
+            markup = InlineKeyboardMarkup([
+                [_button("RIWAYAT / STATUS ORDER", f"district:track:{order['order_ref']}", "primary")],
+                [_button("MENU TOKO", "district:menu", "danger")],
+            ])
+        else:
+            message = "Pembayaran belum berhasil dibuat. Silakan buka katalog kembali dan coba lagi."
+            markup = InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]])
+        await _edit_message(query, message, markup)
 
 
 async def _checkout(query, context, mode="bulk"):
@@ -737,16 +892,20 @@ async def _checkout(query, context, mode="bulk"):
         photo.name = "sin-district-qris.png"
         kb = InlineKeyboardMarkup([
             [_button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary")],
-            [_button("BATALKAN PESANAN", f"district:cancel:{order['order_ref']}", "danger")],
-            [_button("MENU TOKO", "district:menu")],
+            [_button("BATALKAN PESANAN DAN MENU TOKO", f"district:cancel:{order['order_ref']}", "danger")],
+            [_button("MENU TOKO", "district:menu", "danger")],
         ])
-        await query.message.reply_photo(
+        qris_message = await query.message.reply_photo(
             photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=kb
         )
-        await query.edit_message_text(
+        set_order_messages(order["order_ref"], query.message.chat_id,
+                           qris_message_id=qris_message.message_id)
+        instruction = await query.edit_message_text(
             f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
             parse_mode=ParseMode.HTML,
         )
+        set_order_messages(order["order_ref"], query.message.chat_id,
+                           payment_message_id=instruction.message_id)
     except (ValueError, KipayError, TelegramError) as exc:
         if order and invoice is None:
             mark_payment_failed(order["order_ref"], str(exc))
@@ -789,12 +948,15 @@ async def callback(update, context):
         if not bot.is_admin(update):
             await q.answer("SIN DISTRICT sedang maintenance.", show_alert=True)
             return
-    await q.answer()
     parts = q.data.split(":")
     namespace = parts[0]
     action = parts[1] if len(parts) > 1 else ""
 
     if namespace == "district":
+        if action == "cancel":
+            pass
+        else:
+            await q.answer()
         if action == "menu":
             await show_shop_menu(update, context, True)
         elif action == "listvip":
@@ -806,12 +968,12 @@ async def callback(update, context):
         elif action == "history":
             rows = list_user_orders(q.from_user.id)
             kb = [[_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}")] for r in rows]
-            kb.append([_button("MENU TOKO", "district:menu")])
+            kb.append([_button("KEMBALI", "district:menu", "danger")])
             await _edit_message(q, "<b>RIWAYAT ORDER</b>\nPilih pesanan untuk melihat progres.", InlineKeyboardMarkup(kb))
         elif action == "help":
             kb = InlineKeyboardMarkup([
                 [InlineKeyboardButton("HUBUNGI ADMIN", url="https://t.me/sinserviceorder", style="danger")],
-                [_button("KEMBALI KE TOKO", "district:menu")],
+                [_button("KEMBALI", "district:menu", "danger")],
             ])
             await _edit_message(q, "HELP / CUSTOMER SERVICE\nHubungi admin jika mengalami masalah katalog, checkout, pembayaran, atau pengiriman akses.", kb, parse_mode=None)
         elif action == "track" and len(parts) == 3:
@@ -830,28 +992,94 @@ async def callback(update, context):
             ])
             await _edit_message(q, format_order(order), kb)
         elif action == "cancel" and len(parts) == 3:
-            ok = cancel_order(parts[2], q.from_user.id)
-            await _edit_message(q, "Pesanan dibatalkan." if ok else "Pesanan tidak dapat dibatalkan pada status saat ini.", _main_keyboard(), parse_mode=None)
+            order_ref = parts[2]
+            order = get_order(order_ref, q.from_user.id)
+            if not order:
+                await q.answer("Pesanan tidak ditemukan atau bukan milikmu.", show_alert=True)
+                return
+            await q.answer("Memeriksa status pembayaran...")
+            payment = payment_store.get_payment_by_ref(order_ref)
+            gateway_status = None
+            if payment:
+                try:
+                    response = await get_gateway().get_transaction(payment["trx_id"])
+                    latest = response.get("transaction") if isinstance(response, dict) else response
+                    if not isinstance(latest, dict) or int(latest.get("amount") or 0) != int(payment["amount"]):
+                        raise KipayError("Data transaksi KiPay tidak valid.")
+                    gateway_status = str(latest.get("status") or "").lower()
+                    if gateway_status not in {"pending", "paid", "expired"}:
+                        raise KipayError("Status transaksi KiPay tidak dikenali.")
+                    payment_store.update_payment_status(payment["trx_id"], latest)
+                except (KipayError, TelegramError, ValueError):
+                    logger.exception("Unable to verify KiPay before cancellation: %s", order_ref)
+                    gateway_status = "unknown"
+            if gateway_status == "paid":
+                mark_paid(order_ref)
+                await deliver_paid_order(context.application, order_ref)
+                result_text = "Pembayaran sudah berhasil. Pesanan tetap diproses dan tidak dibatalkan."
+            elif gateway_status == "expired":
+                mark_expired(order_ref)
+                result_text = "KiPay mengonfirmasi invoice telah kedaluwarsa. Pesanan ditutup."
+            elif order["status"] in {"creating_payment", "awaiting_payment"}:
+                cancel_order(order_ref, q.from_user.id)
+                result_text = (
+                    "Permintaan pembatalan tercatat. KiPay belum menyediakan endpoint pembatalan invoice pada integrasi ini; "
+                    "invoice belum dapat dinyatakan batal di gateway. Jangan lakukan pembayaran. Status akan diperbarui "
+                    "setelah KiPay mengonfirmasi kedaluwarsa."
+                )
+            elif order["status"] == "cancellation_requested":
+                result_text = "Pembatalan sudah diminta dan menunggu konfirmasi KiPay."
+            else:
+                result_text = "Pesanan tidak dapat dibatalkan pada status saat ini."
+            latest_order = get_order(order_ref, q.from_user.id)
+            qris_chat_id = (latest_order or {}).get("qris_chat_id") or q.message.chat_id
+            qris_message_id = (latest_order or {}).get("qris_message_id")
+            if qris_message_id:
+                try:
+                    await context.bot.delete_message(chat_id=qris_chat_id, message_id=qris_message_id)
+                except TelegramError:
+                    logger.warning("Could not delete QRIS message for %s", order_ref, exc_info=True)
+            elif q.message.photo:
+                try:
+                    await q.message.delete()
+                except TelegramError:
+                    logger.warning("Could not delete legacy QRIS message for %s", order_ref, exc_info=True)
+            edited = False
+            if latest_order and latest_order.get("payment_message_id"):
+                try:
+                    await context.bot.edit_message_text(
+                        chat_id=qris_chat_id,
+                        message_id=latest_order["payment_message_id"],
+                        text=f"<b>{html.escape(result_text)}</b>\\n\\n<b>SIN DISTRICT — DIGITAL STORE</b>\\nPilih layanan toko yang ingin kamu gunakan.",
+                        reply_markup=_main_keyboard(),
+                        parse_mode=ParseMode.HTML,
+                    )
+                    edited = True
+                except TelegramError:
+                    logger.info("Could not edit invoice instruction for %s", order_ref, exc_info=True)
+            if not edited:
+                await context.bot.send_message(
+                    chat_id=q.message.chat_id,
+                    text=f"<b>{html.escape(result_text)}</b>\\n\\n<b>SIN DISTRICT — DIGITAL STORE</b>\\nPilih layanan toko yang ingin kamu gunakan.",
+                    reply_markup=_main_keyboard(),
+                    parse_mode=ParseMode.HTML,
+                )
         else:
             await _edit_message(q, "Aksi menu tidak dikenal.", _main_keyboard(), parse_mode=None)
 
     elif namespace == "listvip":
+        await q.answer()
         if action == "select" and len(parts) == 3 and parts[2].isdigit():
-            ok, message = toggle_cart_item(q.from_user.id, "listvip", int(parts[2]))
-            if not ok and message == "Produk tidak tersedia.":
-                await _render_listvip(q, q.from_user.id)
-                return
-            # Repeated taps are idempotent: the DB uniqueness constraint keeps
-            # one row per user/mode/product and the UI simply stays selected.
-            await _render_listvip(q, q.from_user.id)
+            await _checkout_listvip(q, context, int(parts[2]))
         elif action == "checkout":
-            await _checkout(q, context, "listvip")
+            await _render_listvip(q, q.from_user.id)
         elif action == "back":
             await show_shop_menu(update, context, True)
         else:
             await _edit_message(q, "Aksi LIST VIP tidak valid.", _listvip_keyboard(_catalog_products(), get_cart_items(q.from_user.id, "listvip")), parse_mode=None)
 
     elif namespace == "bulk":
+        await q.answer()
         if action == "toggle" and len(parts) == 3 and parts[2].isdigit():
             toggle_cart_item(q.from_user.id, "bulk", int(parts[2]))
             await _render_bulk(q, q.from_user.id)
@@ -1130,7 +1358,8 @@ async def history_command(update, context):
     if not rows:
         await update.effective_message.reply_text("Belum ada riwayat order.")
         return
-    kb = [[InlineKeyboardButton(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", callback_data=f"district:track:{r['order_ref']}")] for r in rows]
+    kb = [[_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}", "primary")] for r in rows]
+    kb.append([_button("KEMBALI", "district:menu", "danger")])
     await update.effective_message.reply_text("Pilih pesanan:", reply_markup=InlineKeyboardMarkup(kb))
 
 

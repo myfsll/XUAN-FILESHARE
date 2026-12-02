@@ -40,10 +40,12 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertEqual(record["status"], "creating_payment")
         self.assertIn("PROGRES", sin_district.format_order(record))
 
-    def test_finite_stock_is_reserved_and_released_on_cancel(self):
+    def test_stock_is_released_only_after_gateway_confirms_expiry(self):
         order = sin_district.create_order(12345, {str(self.product_id): 2})
         self.assertEqual(sin_district.get_product(self.product_id)["stock"], 3)
         self.assertTrue(sin_district.cancel_order(order["order_ref"], 12345))
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 3)
+        self.assertTrue(sin_district.mark_expired(order["order_ref"]))
         self.assertEqual(sin_district.get_product(self.product_id)["stock"], 5)
 
     def test_payment_failed_tracker_and_stock_release(self):
@@ -72,12 +74,12 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertIn("⌛ Menunggu pembayaran", rendered)
         self.assertEqual(sin_district.get_product(self.product_id)["stock"], 5)
 
-    def test_cancelled_order_has_terminal_progress(self):
+    def test_cancellation_requested_order_is_visible_in_tracker(self):
         order = sin_district.create_order(12345, {str(self.product_id): 1})
         self.assertTrue(sin_district.cancel_order(order["order_ref"], 12345))
         rendered = sin_district.format_order(sin_district.get_order(order["order_ref"], 12345))
-        self.assertIn("PESANAN DIBATALKAN", rendered)
-        self.assertIn("⛔ Menunggu pembayaran", rendered)
+        self.assertIn("PEMBATALAN DIMINTA", rendered)
+        self.assertIn("⚠️ Menunggu pembayaran", rendered)
 
     def test_tracker_refreshes_gateway_and_starts_paid_fulfillment(self):
         order = sin_district.create_order(12345, {str(self.product_id): 1})
@@ -112,12 +114,33 @@ class DistrictStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sin_district.create_order(12345, {str(self.product_id): 1}, "NOTFOUND")
 
-    def test_cancel_order_updates_tracker(self):
+    def test_cancel_order_waits_for_gateway_expiry(self):
         order = sin_district.create_order(12345, {str(self.product_id): 1})
         self.assertTrue(sin_district.cancel_order(order["order_ref"], 12345))
         record = sin_district.get_order(order["order_ref"], 12345)
-        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["status"], "cancellation_requested")
         self.assertFalse(sin_district.cancel_order(order["order_ref"], 12345))
+        self.assertTrue(sin_district.mark_expired(order["order_ref"]))
+        self.assertEqual(sin_district.get_order(order["order_ref"], 12345)["status"], "expired")
+
+    def test_order_idempotency_prevents_duplicate_callback_orders(self):
+        key = f"listvip:12345:888:{self.product_id}"
+        first = sin_district.create_order(12345, {str(self.product_id): 1}, idempotency_key=key)
+        second = sin_district.create_order(12345, {str(self.product_id): 1}, idempotency_key=key)
+        self.assertFalse(first["reused"])
+        self.assertTrue(second["reused"])
+        self.assertEqual(first["order_ref"], second["order_ref"])
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 4)
+
+    def test_paid_payment_wins_after_cancel_request(self):
+        order = sin_district.create_order(12345, {str(self.product_id): 1})
+        sin_district.attach_payment(order["order_ref"], {
+            "trx_id": "SBX-CANCEL-RACE-001", "amount": 50000,
+            "status": "pending", "mode": "sandbox",
+        })
+        self.assertTrue(sin_district.cancel_order(order["order_ref"], 12345))
+        self.assertTrue(sin_district.mark_paid(order["order_ref"]))
+        self.assertEqual(sin_district.get_order(order["order_ref"], 12345)["status"], "preparing")
 
 
 
@@ -160,8 +183,9 @@ class DistrictStoreTests(unittest.TestCase):
             for row in list_rows.inline_keyboard
             for button in row
         ]
-        self.assertEqual(list_rows.inline_keyboard[0][0].style, "primary")
-        self.assertIn("listvip:checkout", list_callbacks)
+        self.assertEqual(list_rows.inline_keyboard[0][0].style, "success")
+        self.assertEqual(list_rows.inline_keyboard[-1][0].style, "danger")
+        self.assertNotIn("listvip:checkout", list_callbacks)
         self.assertNotIn("bulk:clear", list_callbacks)
         self.assertNotIn("district:clear", list_callbacks)
         bulk_rows = sin_district._bulk_keyboard([product], {str(self.product_id): 1})
@@ -171,6 +195,8 @@ class DistrictStoreTests(unittest.TestCase):
             for button in row
         ]
         self.assertEqual(bulk_rows.inline_keyboard[0][0].style, "success")
+        self.assertEqual(bulk_rows.inline_keyboard[-1][0].style, "danger")
+        self.assertEqual(bulk_rows.inline_keyboard[-2][0].style, "success")
         clear_button = next(
             button for row in bulk_rows.inline_keyboard for button in row
             if button.callback_data == "bulk:clear"

@@ -53,7 +53,7 @@ class WelcomeAndReportTests(unittest.TestCase):
             "SIN DISTRICT", "FILE SHARE", "REPORT BUG/CS"
         ])
         self.assertEqual([row[0].style for row in rows], [
-            "primary", "primary", "danger"
+            "success", "success", "danger"
         ])
 
     def test_report_is_persisted_with_identity_and_category(self):

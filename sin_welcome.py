@@ -31,14 +31,14 @@ def _button(text, callback_data, style=None):
 
 def welcome_keyboard():
     return InlineKeyboardMarkup([
-        [_button("SIN DISTRICT", "welcome:district", "primary")],
-        [_button("FILE SHARE", "welcome:fileshare", "primary")],
+        [_button("SIN DISTRICT", "welcome:district", "success")],
+        [_button("FILE SHARE", "welcome:fileshare", "success")],
         [_button("REPORT BUG/CS", "welcome:report", "danger")],
     ])
 
 
 def _back_welcome():
-    return InlineKeyboardMarkup([[_button("KEMBALI KE WELCOME", "welcome:home")]])
+    return InlineKeyboardMarkup([[_button("KEMBALI KE WELCOME", "welcome:home", "danger")]])
 
 
 def _report_keyboard():
@@ -49,7 +49,7 @@ def _report_keyboard():
         [_button("Pemilihan produk VIP", "report:category:product", "primary")],
         [_button("Checkout / pembayaran", "report:category:checkout", "primary")],
         [_button("Pertanyaan lainnya", "report:category:other", "primary")],
-        [_button("KEMBALI KE WELCOME", "welcome:home")],
+        [_button("KEMBALI KE WELCOME", "welcome:home", "danger")],
     ])
 
 
