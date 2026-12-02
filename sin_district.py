@@ -685,7 +685,6 @@ async def callback(update, context):
             order = await refresh_order_payment(context.application, data[2])
         except (KipayError, TelegramError, ValueError):
             logger.exception("Could not refresh District order %s", data[2])
-            await q.answer("Status gateway belum dapat diperbarui. Ditampilkan status terakhir.", show_alert=True)
             order = get_order(data[2], q.from_user.id)
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton("🔄 REFRESH STATUS", callback_data=f"district:track:{data[2]}")],
