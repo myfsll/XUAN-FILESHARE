@@ -296,12 +296,12 @@ async def setwelcome(update, context):
     if not value:
         await update.effective_message.reply_text("Format: /setwelcome <TEKS WELCOME>"); return
     db.set_setting("welcome_text", value)
-    await update.effective_message.reply_text("Welcome message berhasil diperbarui. Tombol support tetap ditampilkan.")
+    await update.effective_message.reply_text("Teks welcome berhasil diperbarui. Tiga tombol layanan tetap ditampilkan.")
 
 
 async def getwelcome(update, context):
     if await _deny(update): return
-    await update.effective_message.reply_text(db.get_setting("welcome_text", "Halo, selamat datang di SIN - FILE SHARE!"))
+    await update.effective_message.reply_text(db.get_setting("welcome_text") or "Halo, selamat datang di XUAN-FILESHARE!")
 
 
 async def setmaintenance(update, context):
