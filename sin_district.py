@@ -797,6 +797,11 @@ async def _checkout_listvip(query, context, product_id):
             return
         clear_cart(user_id, "listvip")
         qr = await gateway.get_qr_png(trx_id)
+        latest_order = _order(order["order_ref"])
+        if not latest_order or latest_order["status"] != "awaiting_payment":
+            await _notify_admins(context.application, f"Order {order['order_ref']} berubah status sebelum QRIS ditampilkan; QRIS tidak dikirim.")
+            await _edit_message(query, "Status pesanan berubah sebelum QRIS ditampilkan. Hubungi admin jika perlu pemeriksaan.", InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]]), parse_mode=None)
+            return
         caption = (
             f"<b>SIN DISTRICT — QRIS INVOICE</b>\\n"
             f"Order: <code>{order['order_ref']}</code>\\n"
@@ -822,6 +827,16 @@ async def _checkout_listvip(query, context, product_id):
             parse_mode=ParseMode.HTML,
         )
         set_order_messages(order["order_ref"], query.message.chat_id, payment_message_id=instruction.message_id)
+        if _order(order["order_ref"])["status"] != "awaiting_payment":
+            try:
+                await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
+            except TelegramError:
+                logger.warning("Could not remove QRIS after concurrent cancellation for %s", order["order_ref"], exc_info=True)
+            await context.bot.edit_message_text(
+                chat_id=query.message.chat_id, message_id=instruction.message_id,
+                text="Permintaan pembatalan sedang diproses.\\n\\nSIN DISTRICT — DIGITAL STORE",
+                reply_markup=_main_keyboard(),
+            )
     except (ValueError, KipayError, TelegramError) as exc:
         if order and invoice is None:
             mark_payment_failed(order["order_ref"], str(exc))
@@ -878,6 +893,11 @@ async def _checkout(query, context, mode="bulk"):
         clear_cart(user_id, mode)
         context.user_data.pop("district_voucher", None)
         qr = await gateway.get_qr_png(invoice["trx_id"])
+        latest_order = _order(order["order_ref"])
+        if not latest_order or latest_order["status"] != "awaiting_payment":
+            await _notify_admins(context.application, f"Order {order['order_ref']} berubah status sebelum QRIS ditampilkan; QRIS tidak dikirim.")
+            await _edit_message(query, "Status pesanan berubah sebelum QRIS ditampilkan. Hubungi admin jika perlu pemeriksaan.", InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]]), parse_mode=None)
+            return
         expires = invoice.get("expires_at") or "-"
         caption = (
             f"<b>SIN DISTRICT — QRIS INVOICE</b>\n"
@@ -906,6 +926,16 @@ async def _checkout(query, context, mode="bulk"):
         )
         set_order_messages(order["order_ref"], query.message.chat_id,
                            payment_message_id=instruction.message_id)
+        if _order(order["order_ref"])["status"] != "awaiting_payment":
+            try:
+                await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
+            except TelegramError:
+                logger.warning("Could not remove QRIS after concurrent cancellation for %s", order["order_ref"], exc_info=True)
+            await context.bot.edit_message_text(
+                chat_id=query.message.chat_id, message_id=instruction.message_id,
+                text="Permintaan pembatalan sedang diproses.\\n\\nSIN DISTRICT — DIGITAL STORE",
+                reply_markup=_main_keyboard(),
+            )
     except (ValueError, KipayError, TelegramError) as exc:
         if order and invoice is None:
             mark_payment_failed(order["order_ref"], str(exc))
@@ -1021,12 +1051,23 @@ async def callback(update, context):
                 mark_expired(order_ref)
                 result_text = "KiPay mengonfirmasi invoice telah kedaluwarsa. Pesanan ditutup."
             elif order["status"] in {"creating_payment", "awaiting_payment"}:
-                cancel_order(order_ref, q.from_user.id)
-                result_text = (
-                    "Permintaan pembatalan tercatat. KiPay belum menyediakan endpoint pembatalan invoice pada integrasi ini; "
-                    "invoice belum dapat dinyatakan batal di gateway. Jangan lakukan pembayaran. Status akan diperbarui "
-                    "setelah KiPay mengonfirmasi kedaluwarsa."
-                )
+                requested = cancel_order(order_ref, q.from_user.id)
+                latest_status = get_order(order_ref, q.from_user.id)["status"]
+                if not requested and latest_status in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
+                    result_text = "Pembayaran berhasil terdeteksi bersamaan dengan pembatalan. Pesanan tetap diproses."
+                    if latest_status in {"paid", "preparing", "delivery_failed"}:
+                        mark_paid(order_ref)
+                        await deliver_paid_order(context.application, order_ref)
+                else:
+                    mode_to_clear = "listvip" if (order.get("idempotency_key") or "").startswith("listvip:") else "bulk"
+                    clear_cart(q.from_user.id, mode_to_clear)
+                    context.user_data.pop("district_voucher", None)
+                    context.user_data.pop("district_cart_mode", None)
+                    result_text = (
+                        "Permintaan pembatalan tercatat. KiPay belum menyediakan endpoint pembatalan invoice pada integrasi ini; "
+                        "invoice belum dapat dinyatakan batal di gateway. Jangan lakukan pembayaran. Status akan diperbarui "
+                        "setelah KiPay mengonfirmasi kedaluwarsa."
+                    )
             elif order["status"] == "cancellation_requested":
                 result_text = "Pembatalan sudah diminta dan menunggu konfirmasi KiPay."
             else:

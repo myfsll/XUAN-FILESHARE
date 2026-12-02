@@ -40,7 +40,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             [button.style for button in buttons],
-            ["primary", "primary", "danger"],
+            ["success", "success", "danger"],
         )
 
     async def test_start_deep_link_still_delivers_file_without_welcome(self):

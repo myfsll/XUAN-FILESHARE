@@ -24,6 +24,16 @@ class DistrictStoreTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_main_shop_menu_uses_required_button_styles(self):
+        rows = sin_district._main_keyboard().inline_keyboard
+        self.assertEqual([row[0].style for row in rows], [
+            "success", "success", "danger", "danger", "danger"
+        ])
+        self.assertEqual([row[0].callback_data for row in rows], [
+            "district:listvip", "district:bulk_vip", "district:history",
+            "district:help", "welcome:home"
+        ])
+
     def test_product_catalogue_and_stock(self):
         product = sin_district.get_product(self.product_id)
         self.assertEqual(product["name"], "VIP INDO")
