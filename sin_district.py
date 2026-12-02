@@ -312,6 +312,8 @@ def mark_paid(order_ref):
             "UPDATE district_orders SET status='paid',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_ref=?",
             (str(order_ref),),
         )
+        if row["voucher_code"]:
+            conn.execute("UPDATE district_vouchers SET used_count=used_count+1 WHERE code=?", (row["voucher_code"],))
         _event(conn, order_ref, "paid", "Pembayaran terverifikasi oleh KiPay.")
         conn.execute(
             "UPDATE district_orders SET status='preparing',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?",
@@ -461,8 +463,14 @@ async def _checkout(query, context):
     try:
         order = create_order(query.from_user.id, cart, voucher)
         gateway = get_gateway()
+        mode = os.getenv("KIPAY_MODE", "").strip().lower()
+        if mode not in {"sandbox", "production"}:
+            raise KipayError("KIPAY_MODE harus diatur eksplisit ke sandbox atau production.")
         invoice = await gateway.create_transaction(order["total"], order["order_ref"])
-        if invoice.get("mode") == "sandbox" and not str(invoice.get("trx_id", "")).startswith("SBX-"):
+        if mode == "sandbox" and (
+            str(invoice.get("mode", "")).lower() != "sandbox"
+            or not str(invoice.get("trx_id", "")).startswith("SBX-")
+        ):
             raise KipayError("Gateway tidak mengembalikan transaksi sandbox yang valid.")
         if int(invoice.get("amount") or 0) < order["total"]:
             raise KipayError("Nominal invoice lebih kecil dari total order.")
@@ -605,16 +613,21 @@ async def deliver_paid_order(application, order_ref):
             if existing:
                 links.extend(existing.splitlines())
                 continue
-            qty_links = []
-            for _ in range(int(item["quantity"])):
+            qty_links = existing.splitlines() if existing else []
+            while len(qty_links) < int(item["quantity"]):
                 invite = await application.bot.create_chat_invite_link(
                     chat_id=item["chat_id"],
                     member_limit=1,
                     expire_date=expires_at,
                 )
                 qty_links.append(invite.invite_link)
-            with db.connection() as conn:
-                conn.execute("UPDATE district_order_items SET delivery_links=? WHERE id=?", ("\n".join(qty_links), item["id"]))
+                # Persist each link immediately so a retry never creates a second
+                # invite for a link that was already generated before a failure.
+                with db.connection() as conn:
+                    conn.execute(
+                        "UPDATE district_order_items SET delivery_links=? WHERE id=?",
+                        ("\n".join(qty_links), item["id"]),
+                    )
             links.extend(qty_links)
         with db.connection() as conn:
             for item in order["items"]:
