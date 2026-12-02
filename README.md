@@ -98,11 +98,11 @@ Admin-only commands are registered in `sin_admin.py`. Use `/help` as an admin to
 - Database: `/backup`, `/dbstats`, `/dbcheck`, `/health`
 
 Notes:
-- `/broadcast` currently supports text payloads only and requires confirmation. FloodWait is retried; delivery results are recorded.
+- `/broadcast <TEXT>` currently supports text payloads only and requires confirmation. FloodWait is retried; delivery results are recorded.
 - `/setlogchannel` stores the configured ID, but automatic forwarding of logs is not yet wired.
 - `/storage` reports file sizes recorded from uploaded Telegram metadata; it is not a Telegram cloud-storage quota measurement.
 - `/deletefile` removes a database index only. It does not delete the original Telegram storage-channel message because message IDs are not yet stored.
-- `/cleanup` is conservative and does not purge files or active links.
+- `/cleanup` removes expired in-memory batch sessions and their orphaned storage messages when Telegram deletion succeeds; active batches and referenced files are preserved.
 - A hosting restart command is intentionally not exposed because restart behavior depends on the hosting supervisor.
 - Keep the hosting volume persistent so the SQLite database and backups survive container replacement.
 
