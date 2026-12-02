@@ -367,6 +367,8 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
             owner_id=update.effective_user.id,
             file_name=getattr(media, "file_name", None),
             file_size=getattr(media, "file_size", None),
+            storage_message_id=forwarded.message_id,
+            storage_chat_id=CHANNEL_ID,
         )
 
         username = BOT_USERNAME
