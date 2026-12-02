@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 
 from aiohttp import web
 
-from payment.kipay import KipayClient, KipayError
+from payment.kipay import KipayError
+from payment.factory import get_gateway
 from payment import store
 
 logger = logging.getLogger("sin-kipay-webhook")
@@ -73,7 +74,7 @@ async def webhook_handler(request):
         return web.json_response({"ok": True, "ignored": True})
 
     try:
-        latest = _status_payload(await KipayClient().get_transaction(trx_id))
+        latest = _status_payload(await get_gateway().get_transaction(trx_id))
     except KipayError:
         logger.exception("Could not verify KiPay transaction %s", trx_id)
         raise web.HTTPServiceUnavailable(text="gateway status verification failed")
