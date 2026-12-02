@@ -1,9 +1,13 @@
+import asyncio
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import sin_fileshare_db as db
 import sin_district
+from payment import store as payment_store
 
 
 class DistrictStoreTests(unittest.TestCase):
@@ -12,6 +16,7 @@ class DistrictStoreTests(unittest.TestCase):
         db.DB_PATH = os.path.join(self.tmp.name, "district.sqlite3")
         db.init_db()
         sin_district.init_db()
+        payment_store.init_payment_db()
         self.product_id = sin_district.add_product(
             "VIP INDO", "Konten komunitas digital", 50000, "-100123456789", stock=5
         )
@@ -73,6 +78,29 @@ class DistrictStoreTests(unittest.TestCase):
         rendered = sin_district.format_order(sin_district.get_order(order["order_ref"], 12345))
         self.assertIn("PESANAN DIBATALKAN", rendered)
         self.assertIn("⛔ Menunggu pembayaran", rendered)
+
+    def test_tracker_refreshes_gateway_and_starts_paid_fulfillment(self):
+        order = sin_district.create_order(12345, {str(self.product_id): 1})
+        sin_district.attach_payment(order["order_ref"], {
+            "trx_id": "SBX-DISTRICT-001",
+            "amount": 50000,
+            "status": "pending",
+            "mode": "sandbox",
+        })
+        gateway = SimpleNamespace(get_transaction=AsyncMock(return_value={
+            "trx_id": "SBX-DISTRICT-001",
+            "amount": 50000,
+            "status": "paid",
+        }))
+        application = SimpleNamespace(bot=SimpleNamespace())
+        with patch.object(sin_district, "get_gateway", return_value=gateway), \
+             patch.object(sin_district, "deliver_paid_order", new=AsyncMock()) as deliver:
+            refreshed = asyncio.run(
+                sin_district.refresh_order_payment(application, order["order_ref"])
+            )
+        self.assertEqual(refreshed["status"], "preparing")
+        self.assertEqual(payment_store.get_payment_by_trx("SBX-DISTRICT-001")["status"], "paid")
+        deliver.assert_awaited_once_with(application, order["order_ref"])
 
     def test_voucher_fixed_discount(self):
         sin_district.create_voucher("HEMAT5", "fixed", 5000, min_total=30000)
