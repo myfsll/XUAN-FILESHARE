@@ -416,6 +416,15 @@ async def show_home(update, context, edit=False):
 
 async def start(update, context):
     db.register_user(update.effective_user)
+    user = db.get_user(update.effective_user.id)
+    if user and user.get("is_banned"):
+        await update.effective_message.reply_text("⛔ Akun kamu diblokir dari penggunaan bot.")
+        return
+    if db.get_setting("maintenance", "OFF") == "ON":
+        import bot
+        if not bot.is_admin(update):
+            await update.effective_message.reply_text("🛠 SIN DISTRICT sedang maintenance.")
+            return
     await show_home(update, context)
 
 
@@ -523,6 +532,15 @@ async def _checkout(query, context):
 
 async def callback(update, context):
     q = update.callback_query
+    user = db.get_user(q.from_user.id)
+    if user and user.get("is_banned"):
+        await q.answer("Akun diblokir.", show_alert=True)
+        return
+    if db.get_setting("maintenance", "OFF") == "ON":
+        import bot
+        if not bot.is_admin(update):
+            await q.answer("SIN DISTRICT sedang maintenance.", show_alert=True)
+            return
     data = q.data.split(":")
     await q.answer()
     action = data[1] if len(data) > 1 else ""
@@ -622,9 +640,6 @@ async def deliver_paid_order(application, order_ref):
     try:
         for item in order["items"]:
             existing = item.get("delivery_links", "")
-            if existing:
-                links.extend(existing.splitlines())
-                continue
             qty_links = existing.splitlines() if existing else []
             while len(qty_links) < int(item["quantity"]):
                 invite = await application.bot.create_chat_invite_link(
