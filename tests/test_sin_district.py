@@ -120,5 +120,36 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertFalse(sin_district.cancel_order(order["order_ref"], 12345))
 
 
+
+    def test_listvip_selection_is_unique_and_user_isolated(self):
+        added, message = sin_district.toggle_cart_item(1001, "listvip", self.product_id)
+        self.assertTrue(added)
+        self.assertEqual(sin_district.get_cart_items(1001, "listvip"), {str(self.product_id): 1})
+        # A repeated tap cannot add a duplicate product.
+        added_again, duplicate_message = sin_district.toggle_cart_item(1001, "listvip", self.product_id)
+        self.assertTrue(added_again)
+        self.assertIn("sudah ada", duplicate_message.lower())
+        self.assertEqual(len(sin_district.get_cart_items(1001, "listvip")), 1)
+        # A different user and the BORONG cart remain isolated.
+        self.assertEqual(sin_district.get_cart_items(1002, "listvip"), {})
+        self.assertEqual(sin_district.get_cart_items(1001, "bulk"), {})
+
+    def test_bulk_vip_toggle_and_clear_are_separate_from_listvip(self):
+        second = sin_district.add_product("VIP KEDUA", "Produk kedua", 25000, "-100123456788")
+        sin_district.toggle_cart_item(2001, "listvip", self.product_id)
+        sin_district.toggle_cart_item(2001, "bulk", self.product_id)
+        sin_district.toggle_cart_item(2001, "bulk", second)
+        self.assertEqual(
+            sin_district.get_cart_items(2001, "bulk"),
+            {str(self.product_id): 1, str(second): 1},
+        )
+        # Pressing a selected BORONG product again removes it.
+        sin_district.toggle_cart_item(2001, "bulk", second)
+        self.assertEqual(sin_district.get_cart_items(2001, "bulk"), {str(self.product_id): 1})
+        sin_district.clear_cart(2001, "bulk")
+        self.assertEqual(sin_district.get_cart_items(2001, "bulk"), {})
+        # Clearing BORONG must not clear LIST VIP.
+        self.assertEqual(sin_district.get_cart_items(2001, "listvip"), {str(self.product_id): 1})
+
 if __name__ == "__main__":
     unittest.main()
