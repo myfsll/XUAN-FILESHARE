@@ -1,0 +1,119 @@
+"""KiPay webhook receiver with signature, replay, and server-side status checks."""
+import hashlib
+import hmac
+import json
+import logging
+import os
+from datetime import datetime, timezone
+
+from aiohttp import web
+
+from payment.kipay import KipayClient, KipayError
+from payment import store
+
+logger = logging.getLogger("sin-kipay-webhook")
+_runner = None
+
+
+def verify_signature(raw_body, headers, secret, now=None, tolerance_seconds=300):
+    if not secret:
+        return False
+    timestamp = headers.get("X-Webhook-Timestamp", "")
+    delivery_id = headers.get("X-Webhook-Delivery", "")
+    signature = headers.get("X-Webhook-Signature", "")
+    if not timestamp or not delivery_id or not signature:
+        return False
+    try:
+        sent_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        if sent_at.tzinfo is None:
+            sent_at = sent_at.replace(tzinfo=timezone.utc)
+        current = now or datetime.now(timezone.utc)
+        if abs((current - sent_at).total_seconds()) > tolerance_seconds:
+            return False
+    except (TypeError, ValueError):
+        return False
+    message = timestamp.encode() + b"." + delivery_id.encode() + b"." + raw_body
+    digest = hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
+    expected = "sha256=" + digest
+    return hmac.compare_digest(expected, signature)
+
+
+def _status_payload(response):
+    if isinstance(response, dict) and isinstance(response.get("transaction"), dict):
+        return response["transaction"]
+    return response
+
+
+async def webhook_handler(request):
+    secret = os.getenv("KIPAY_WEBHOOK_SECRET", "")
+    raw_body = await request.read()
+    if len(raw_body) > 65536:
+        raise web.HTTPRequestEntityTooLarge(max_size=65536, actual_size=len(raw_body))
+    if not verify_signature(raw_body, request.headers, secret):
+        raise web.HTTPUnauthorized(text="invalid webhook signature")
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise web.HTTPBadRequest(text="invalid JSON")
+    event = payload.get("event")
+    if request.headers.get("X-Webhook-Event") != event:
+        raise web.HTTPBadRequest(text="event header mismatch")
+    if event == "webhook.test":
+        return web.json_response({"ok": True, "event": event})
+    if event not in {"transaction.paid", "transaction.expired"}:
+        return web.json_response({"ok": True, "ignored": True})
+    transaction = payload.get("transaction") or {}
+    trx_id = transaction.get("trx_id")
+    delivery_id = request.headers.get("X-Webhook-Delivery")
+    if not trx_id or not delivery_id:
+        raise web.HTTPBadRequest(text="missing transaction or delivery id")
+    local_order = store.get_payment_by_trx(trx_id)
+    if not local_order:
+        logger.warning("KiPay webhook references unknown transaction %s", trx_id)
+        return web.json_response({"ok": True, "ignored": True})
+
+    try:
+        latest = _status_payload(await KipayClient().get_transaction(trx_id))
+    except KipayError:
+        logger.exception("Could not verify KiPay transaction %s", trx_id)
+        raise web.HTTPServiceUnavailable(text="gateway status verification failed")
+
+    if int(latest.get("amount") or 0) != int(local_order["amount"]):
+        logger.error("Amount mismatch for KiPay transaction %s", trx_id)
+        raise web.HTTPConflict(text="transaction amount mismatch")
+    verified_status = str(latest.get("status") or "").lower()
+    if event == "transaction.paid" and verified_status != "paid":
+        return web.json_response({"ok": True, "pending_verification": True})
+    if event == "transaction.expired" and verified_status not in {"expired", "paid"}:
+        return web.json_response({"ok": True, "pending_verification": True})
+
+    latest["event"] = event
+    changed = store.update_payment_status(trx_id, latest, delivery_id=delivery_id)
+    if changed and verified_status == "paid":
+        logger.info("KiPay sandbox payment verified: trx_id=%s order_ref=%s", trx_id, local_order["order_ref"])
+    return web.json_response({"ok": True, "updated": bool(changed)})
+
+
+async def start_webhook_server(application):
+    global _runner
+    api_key = os.getenv("KIPAY_API_KEY", "").strip()
+    secret = os.getenv("KIPAY_WEBHOOK_SECRET", "").strip()
+    if not api_key or not secret:
+        logger.info("KiPay webhook server disabled: API key or webhook secret missing.")
+        return
+    app = web.Application(client_max_size=65536)
+    app.router.add_post("/kipay/webhook", webhook_handler)
+    _runner = web.AppRunner(app, access_log=None)
+    await _runner.setup()
+    host = os.getenv("KIPAY_WEBHOOK_HOST", "0.0.0.0")
+    port = int(os.getenv("KIPAY_WEBHOOK_PORT", "8080"))
+    site = web.TCPSite(_runner, host, port)
+    await site.start()
+    logger.info("KiPay webhook listening on %s:%s/kipay/webhook", host, port)
+
+
+async def stop_webhook_server(application):
+    global _runner
+    if _runner is not None:
+        await _runner.cleanup()
+        _runner = None
