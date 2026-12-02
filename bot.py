@@ -7,6 +7,7 @@ import sqlite3
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
+import sin_batch
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler,
     ContextTypes, MessageHandler, filters,
@@ -222,13 +223,44 @@ async def test_channels(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ================= /START =================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    storage.register_user(update.effective_user)
+    user_record = storage.get_user(update.effective_user.id)
+    if user_record and user_record["is_banned"]:
+        await update.effective_message.reply_text("⛔ Akun kamu diblokir dari penggunaan bot.")
+        return
+    if storage.get_setting("maintenance", "OFF") == "ON" and not is_admin(update):
+        await update.effective_message.reply_text("🛠 Bot sedang maintenance. Silakan coba lagi nanti.")
+        return
     if context.args:
-        context.user_data["pending_file_code"] = context.args[0]
+        if context.args[0].startswith("b_"):
+            context.user_data["pending_batch_token"] = context.args[0]
+        else:
+            context.user_data["pending_file_code"] = context.args[0]
     if not await subscription_gate(update, context):
         return
 
     if context.args:
         code = context.args[0]
+        if code.startswith("b_"):
+            context.user_data.pop("pending_batch_token", None)
+            batch = storage.get_batch_by_token(code)
+            if not batch:
+                await update.message.reply_text("❌ Batch link tidak valid atau sudah nonaktif.")
+                return
+            delivered = failed = 0
+            storage.record_batch_access(batch["batch_id"])
+            for item in batch["files"]:
+                try:
+                    sent = await sin_batch.deliver_file(context.bot, update.effective_chat.id, item)
+                    storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
+                    asyncio.create_task(auto_delete(context, update.effective_chat.id, sent.message_id))
+                    delivered += 1
+                except TelegramError:
+                    storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
+                    failed += 1
+                    logger.exception("Batch item failed: %s", item["code"])
+            await update.message.reply_text(f"✅ Batch selesai. Berhasil: {delivered}; gagal: {failed}.")
+            return
         context.user_data.pop("pending_file_code", None)
         data = storage.get_file(code)
         if not data:
@@ -282,11 +314,23 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ================= FILE UPLOAD =================
 async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    storage.register_user(update.effective_user)
+    user_record = storage.get_user(update.effective_user.id)
+    if user_record and user_record["is_banned"]:
+        await update.effective_message.reply_text("⛔ Akun kamu diblokir dari penggunaan bot.")
+        return
+    if storage.get_setting("maintenance", "OFF") == "ON" and not is_admin(update):
+        await update.effective_message.reply_text("🛠 Bot sedang maintenance.")
+        return
     if not await subscription_gate(update, context):
         return
 
     msg = update.effective_message
     if not (msg.photo or msg.video or msg.document or msg.audio):
+        return
+
+    if context.user_data.get("sin_batch_upload") is not None:
+        await sin_batch.capture(update, context, context.bot, subscription_gate, CHANNEL_ID)
         return
 
     status = await msg.reply_text("⏳ Uploading & securing your file...")
@@ -331,6 +375,27 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
         return
     await query.answer()
 
+    batch_token = context.user_data.pop("pending_batch_token", None)
+    if batch_token:
+        batch = storage.get_batch_by_token(batch_token)
+        if not batch:
+            await query.edit_message_text("❌ Batch tidak ditemukan atau sudah nonaktif.")
+            return
+        ok = failed = 0
+        storage.record_batch_access(batch["batch_id"])
+        for item in batch["files"]:
+            try:
+                sent = await sin_batch.deliver_file(context.bot, query.message.chat_id, item)
+                storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
+                asyncio.create_task(auto_delete(context, query.message.chat_id, sent.message_id))
+                ok += 1
+            except TelegramError:
+                storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
+                failed += 1
+                logger.exception("Batch delivery after subscription failed")
+        await query.edit_message_text(f"✅ Batch selesai. Berhasil: {ok}; gagal: {failed}.")
+        return
+
     code = context.user_data.pop("pending_file_code", None)
     if code:
         data = storage.get_file(code)
@@ -366,6 +431,14 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
         pass
 
 
+async def createbatch(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await sin_batch.begin(update, context, subscription_gate)
+
+
+async def batch_upload_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await sin_batch.action(update, context, context.bot, BOT_USERNAME)
+
+
 async def auto_delete(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int):
     await asyncio.sleep(DELETE_AFTER)
     try:
@@ -388,6 +461,10 @@ def main():
     app.add_handler(CommandHandler("channels", list_channels))
     app.add_handler(CommandHandler("testchannels", test_channels))
     app.add_handler(CommandHandler("help", admin_help))
+    app.add_handler(CommandHandler("createbatch", createbatch))
+    app.add_handler(CallbackQueryHandler(batch_upload_callback, pattern=r"^sin_batch_(?:add|finish|cancel)$"))
+    import sin_admin
+    sin_admin.register(app)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(
         check_subscription_callback, pattern="^sin_check_subscription$"
