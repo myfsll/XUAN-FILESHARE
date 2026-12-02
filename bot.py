@@ -1,170 +1,322 @@
-import logging
-import random
-import string
 import asyncio
+import logging
+import os
+import secrets
 
 from telegram import Update
-from telegram.ext import (
-    Application,
-    CommandHandler,
-    MessageHandler,
-    ContextTypes,
-    filters
-)
 from telegram.constants import ParseMode
+from telegram.error import TelegramError
+from telegram.ext import (
+    Application, CallbackQueryHandler, CommandHandler,
+    ContextTypes, MessageHandler, filters,
+)
+
+import sin_fileshare_db as storage
+from force_subscribe import (
+    check_all_subscriptions, subscription_keyboard, subscription_message,
+)
 
 # ================= CONFIG =================
-BOT_TOKEN = "YOUR_BOT_TOKEN"
-BOT_USERNAME = "SM_File_Sharing_Bot" # Change your bot username without @
-CHANNEL_ID = -10012345678          # private storage channel
-DELETE_AFTER = 7200                      # 2 hours
-# =========================================
+BOT_TOKEN = os.getenv("BOT_TOKEN", "YOUR_BOT_TOKEN")
+BOT_USERNAME = os.getenv("BOT_USERNAME", "").lstrip("@")
+CHANNEL_ID = int(os.getenv("CHANNEL_ID", "-10012345678"))
+DELETE_AFTER = int(os.getenv("DELETE_AFTER", "7200"))
+ADMIN_IDS = {
+    int(value.strip()) for value in os.getenv("ADMIN_IDS", "").split(",")
+    if value.strip().isdigit()
+}
+# ==========================================
 
-# In-memory database (link -> file info)
-file_db = {}
-
-# Logging
 logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s",
-    level=logging.INFO
+    level=logging.INFO,
 )
+logger = logging.getLogger("sin-file-share")
 
-# Generate random link code
-def generate_code(length=8):
-    chars = string.ascii_letters + string.digits
-    return "".join(random.choice(chars) for _ in range(length))
 
-# ================= /START =================
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
+def is_admin(update: Update) -> bool:
+    return bool(update.effective_user and update.effective_user.id in ADMIN_IDS)
 
-    # If user opened a shared link
-    if context.args:
-        code = context.args[0]
 
-        if code not in file_db:
-            await update.message.reply_text("❌ Invalid or expired link.")
-            return
+async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """Gate every user entry point. Errors fail closed."""
+    channels = storage.list_required_channels()
+    if not channels:
+        return True
 
-        data = file_db[code]
-        chat_id = update.effective_chat.id
-
-        await update.message.reply_text("⏳ Fetching your file...")
-
-        # Send file to user
-        if data["type"] == "photo":
-            sent = await update.message.reply_photo(
-                data["file_id"], caption=data["caption"]
-            )
-        elif data["type"] == "video":
-            sent = await update.message.reply_video(
-                data["file_id"], caption=data["caption"]
-            )
-        elif data["type"] == "audio":
-            sent = await update.message.reply_audio(
-                data["file_id"], caption=data["caption"]
-            )
-        else:
-            sent = await update.message.reply_document(
-                data["file_id"], caption=data["caption"]
-            )
-
-        # Warning message
-        await update.message.reply_text(
-            "⚠️ <b>SECURITY NOTICE</b>\n\n"
-            "This file will be automatically deleted from your chat in <b>2 hours</b>.\n"
-            "Please download or save it immediately.",
-            parse_mode=ParseMode.HTML
+    try:
+        results = await check_all_subscriptions(
+            context.bot, update.effective_user.id, channels
         )
+    except TelegramError:
+        logger.exception("Force Subscribe check failed; access denied")
+        message = (
+            "⚠️ <b>Subscription check is temporarily unavailable.</b>\n"
+            "Please try again shortly. Access remains locked until verification succeeds."
+        )
+        if update.callback_query:
+            await update.callback_query.answer(
+                "Pemeriksaan gagal. Coba lagi nanti.", show_alert=True
+            )
+        elif update.effective_message:
+            await update.effective_message.reply_text(
+                message, parse_mode=ParseMode.HTML
+            )
+        return False
 
-        # Start auto-delete ONLY for this user
-        asyncio.create_task(
-            auto_delete(context, chat_id, sent.message_id)
+    missing = [channel for channel, joined in results if not joined]
+    if missing:
+        if update.callback_query:
+            await update.callback_query.answer(
+                "Kamu belum bergabung ke semua channel wajib.", show_alert=True
+            )
+        elif update.effective_message:
+            await update.effective_message.reply_text(
+                subscription_message(missing),
+                reply_markup=subscription_keyboard(missing),
+                parse_mode=ParseMode.HTML,
+            )
+        return False
+    return True
+
+
+# ================= ADMIN: FORCE SUBSCRIBE =================
+async def add_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        return
+    if len(context.args) < 2:
+        await update.message.reply_text(
+            "Format: /addchannel <CHAT_ID> <JOIN_URL>\n"
+            "Contoh: /addchannel -1001234567890 https://t.me/channelname"
         )
         return
 
-    # Normal /start
+    chat_id, join_url = context.args[0], context.args[1]
+    if not (chat_id.lstrip("-").isdigit() and join_url.startswith(("https://t.me/", "https://telegram.me/"))):
+        await update.message.reply_text("CHAT_ID atau JOIN_URL tidak valid.")
+        return
+
+    try:
+        chat = await context.bot.get_chat(chat_id)
+        bot_member = await context.bot.get_chat_member(chat_id, context.bot.id)
+        if getattr(bot_member, "status", None) not in {"administrator", "creator"}:
+            await update.message.reply_text(
+                "Bot belum menjadi admin channel tersebut. Jadikan bot admin lalu ulangi."
+            )
+            return
+        storage.add_required_channel(chat_id, chat.title or str(chat_id), join_url)
+        await update.message.reply_text(
+            f"✅ Force Subscribe ditambahkan: {chat.title}\n"
+            f"ID: <code>{chat_id}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    except TelegramError as exc:
+        logger.warning("Cannot configure required channel %s: %s", chat_id, exc)
+        await update.message.reply_text(
+            "❌ Gagal memverifikasi channel. Pastikan CHAT_ID benar dan bot sudah menjadi admin."
+        )
+
+
+async def del_channel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        return
+    if not context.args:
+        await update.message.reply_text("Format: /delchannel <CHAT_ID>")
+        return
+    removed = storage.remove_required_channel(context.args[0])
     await update.message.reply_text(
-        f"👋 <b> Hello {user.first_name}! This Is SIN - FILE SHARE</b>\n\n"
-        "• Upload any video, document, image or audio ⬇️",
-        parse_mode=ParseMode.HTML
+        "✅ Channel wajib dihapus." if removed else "Channel tidak ditemukan."
     )
+
+
+async def list_channels(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        return
+    channels = storage.list_required_channels()
+    if not channels:
+        await update.message.reply_text("Belum ada channel wajib.")
+        return
+    lines = [
+        f"• {c['title']} — <code>{c['chat_id']}</code>\n  {c['join_url']}"
+        for c in channels
+    ]
+    await update.message.reply_text(
+        "<b>Daftar Force Subscribe:</b>\n" + "\n".join(lines),
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
+async def test_channels(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        return
+    channels = storage.list_required_channels()
+    if not channels:
+        await update.message.reply_text("Belum ada channel wajib untuk diuji.")
+        return
+
+    lines = []
+    for channel in channels:
+        try:
+            chat = await context.bot.get_chat(channel["chat_id"])
+            member = await context.bot.get_chat_member(channel["chat_id"], context.bot.id)
+            status = getattr(member, "status", "unknown")
+            ok = status in {"administrator", "creator"}
+            lines.append(f"{'✅' if ok else '❌'} {chat.title}: bot status <code>{status}</code>")
+        except TelegramError as exc:
+            logger.warning("Channel access test failed: %s", exc)
+            lines.append(f"❌ <code>{channel['chat_id']}</code>: API/access error")
+    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+# ================= /START =================
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await subscription_gate(update, context):
+        return
+
+    if context.args:
+        code = context.args[0]
+        data = storage.get_file(code)
+        if not data:
+            await update.message.reply_text("❌ Invalid or unavailable link.")
+            return
+
+        await update.message.reply_text("⏳ Fetching your file...")
+        chat_id = update.effective_chat.id
+        try:
+            if data["file_type"] == "photo":
+                sent = await context.bot.send_photo(
+                    chat_id, data["file_id"], caption=data["caption"]
+                )
+            elif data["file_type"] == "video":
+                sent = await context.bot.send_video(
+                    chat_id, data["file_id"], caption=data["caption"]
+                )
+            elif data["file_type"] == "audio":
+                sent = await context.bot.send_audio(
+                    chat_id, data["file_id"], caption=data["caption"]
+                )
+            else:
+                sent = await context.bot.send_document(
+                    chat_id, data["file_id"], caption=data["caption"]
+                )
+            await context.bot.send_message(
+                chat_id,
+                "⚠️ <b>SECURITY NOTICE</b>\n\n"
+                f"This file will be automatically deleted from your chat in "
+                f"<b>{DELETE_AFTER // 3600} hours</b>.\n"
+                "Please download or save it immediately.",
+                parse_mode=ParseMode.HTML,
+            )
+            asyncio.create_task(auto_delete(context, chat_id, sent.message_id))
+        except TelegramError:
+            logger.exception("Failed to deliver shared file %s", code)
+            await update.message.reply_text(
+                "❌ File gagal dikirim. Silakan coba lagi atau hubungi admin."
+            )
+        return
+
+    await update.message.reply_text(
+        f"👋 <b>Hello {update.effective_user.first_name}!</b>\n\n"
+        "<b>Welcome to SIN - FILE SHARE</b>\n"
+        "Upload a photo, video, audio, or document to generate a reusable link.",
+        parse_mode=ParseMode.HTML,
+    )
+
 
 # ================= FILE UPLOAD =================
 async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = update.message
+    if not await subscription_gate(update, context):
+        return
 
+    msg = update.effective_message
     if not (msg.photo or msg.video or msg.document or msg.audio):
         return
 
     status = await msg.reply_text("⏳ Uploading & securing your file...")
-
-    # Forward file to private channel (storage)
-    forwarded = await msg.forward(chat_id=CHANNEL_ID)
-
-    # Detect file from forwarded message
-    if forwarded.photo:
-        file_id = forwarded.photo[-1].file_id
-        ftype = "photo"
-    elif forwarded.video:
-        file_id = forwarded.video.file_id
-        ftype = "video"
-    elif forwarded.audio:
-        file_id = forwarded.audio.file_id
-        ftype = "audio"
-    else:
-        file_id = forwarded.document.file_id
-        ftype = "document"
-
-    code = generate_code()
-
-    # Save file info (DO NOT DELETE — unlimited access)
-    file_db[code] = {
-        "file_id": file_id,
-        "type": ftype,
-        "caption": forwarded.caption
-    }
-
-    link = f"https://t.me/{BOT_USERNAME}?start={code}"
-
-    await status.edit_text(
-        f"✅ <b>Secure Link Generated</b>\n\n"
-        f"🔗 <b>Private Link:</b>\n"
-        f"{link}",
-        parse_mode=ParseMode.HTML
-    )
-
-# ================= AUTO DELETE =================
-async def auto_delete(context, chat_id, message_id):
-    await asyncio.sleep(DELETE_AFTER)
-
     try:
-        await context.bot.delete_message(
-            chat_id=chat_id,
-            message_id=message_id
+        forwarded = await msg.forward(chat_id=CHANNEL_ID)
+        if forwarded.photo:
+            file_id, file_type = forwarded.photo[-1].file_id, "photo"
+        elif forwarded.video:
+            file_id, file_type = forwarded.video.file_id, "video"
+        elif forwarded.audio:
+            file_id, file_type = forwarded.audio.file_id, "audio"
+        elif forwarded.document:
+            file_id, file_type = forwarded.document.file_id, "document"
+        else:
+            raise ValueError("Unsupported Telegram media type")
+
+        code = secrets.token_urlsafe(9)
+        storage.save_file(code, file_id, file_type, forwarded.caption)
+
+        username = BOT_USERNAME
+        if not username:
+            me = await context.bot.get_me()
+            username = me.username
+        link = f"https://t.me/{username}?start={code}"
+        await status.edit_text(
+            "✅ <b>Reusable File Link Generated</b>\n\n"
+            f"🔗 <b>Share Link:</b>\n<code>{link}</code>\n\n"
+            "Link ini dapat digunakan berulang kali oleh banyak pengguna.",
+            parse_mode=ParseMode.HTML,
         )
-    except:
+    except (TelegramError, ValueError):
+        logger.exception("File upload/storage failed")
+        await status.edit_text(
+            "❌ Upload gagal. Periksa akses bot ke channel storage dan coba lagi."
+        )
+
+
+# ================= SUBSCRIPTION CALLBACK =================
+async def check_subscription_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if not await subscription_gate(update, context):
+        return
+    try:
+        await query.edit_message_text(
+            "✅ <b>Subscription verified.</b>\n"
+            "Akses telah dibuka. Silakan kirim ulang link file atau gunakan /start.",
+            parse_mode=ParseMode.HTML,
+        )
+    except TelegramError:
         pass
 
-# ================= MAIN =================
+
+async def auto_delete(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int):
+    await asyncio.sleep(DELETE_AFTER)
+    try:
+        await context.bot.delete_message(chat_id=chat_id, message_id=message_id)
+    except TelegramError:
+        logger.info("Auto-delete skipped for %s/%s", chat_id, message_id)
+
+
 def main():
-    app = (
-        Application.builder()
-        .token(BOT_TOKEN)
-        .job_queue(None)   # prevents timezone / APScheduler errors
-        .build()
-    )
+    if not BOT_TOKEN or BOT_TOKEN == "YOUR_BOT_TOKEN":
+        raise RuntimeError("Set BOT_TOKEN in the hosting environment.")
+    if CHANNEL_ID == -10012345678:
+        logger.warning("CHANNEL_ID is still the example value; configure your storage channel.")
 
+    storage.init_db()
+    app = Application.builder().token(BOT_TOKEN).job_queue(None).build()
+
+    app.add_handler(CommandHandler("addchannel", add_channel))
+    app.add_handler(CommandHandler("delchannel", del_channel))
+    app.add_handler(CommandHandler("channels", list_channels))
+    app.add_handler(CommandHandler("testchannels", test_channels))
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(
-        MessageHandler(
-            filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.Document.ALL,
-            handle_upload
-        )
-    )
+    app.add_handler(CallbackQueryHandler(
+        check_subscription_callback, pattern="^sin_check_subscription$"
+    ))
+    app.add_handler(MessageHandler(
+        filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.Document.ALL,
+        handle_upload,
+    ))
 
-    print("✅ SIN - FILE SHARE is running...")
+    logger.info("SIN - FILE SHARE started; persistent link storage enabled.")
     app.run_polling()
+
 
 if __name__ == "__main__":
     main()
