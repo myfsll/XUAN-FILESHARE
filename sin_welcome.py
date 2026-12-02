@@ -64,6 +64,9 @@ async def _edit_or_send(query, text, markup=None):
 
 
 async def show_welcome(update, context, edit=False):
+    # Returning to the landing page cancels any unfinished report draft.
+    context.user_data.pop("sin_report_category", None)
+    context.user_data.pop("sin_report_pending", None)
     custom = db.get_setting("welcome_text", "Halo, selamat datang di XUAN-FILESHARE!")
     first_name = html.escape(getattr(update.effective_user, "first_name", None) or "Pengguna")
     custom = str(custom).replace("{first_name}", first_name)
