@@ -333,39 +333,78 @@ def _set_order_status(order_ref, status, note=""):
 
 
 def _progress(status):
-    stages = ["Pesanan dibuat", "Menunggu pembayaran", "Pembayaran diverifikasi", "Menyiapkan produk", "Mengirim produk", "Pesanan selesai"]
+    stages = [
+        "Pesanan dibuat", "Menunggu pembayaran", "Pembayaran diverifikasi",
+        "Menyiapkan produk", "Mengirim produk", "Pesanan selesai",
+    ]
     mapping = {
-        "creating_payment": 1, "awaiting_payment": 2, "paid": 3,
-        "preparing": 4, "delivery_failed": 4, "delivering": 5,
-        "completed": 6, "cancelled": 0, "expired": 0,
+        "creating_payment": 1, "payment_failed": 1,
+        "awaiting_payment": 2, "cancelled": 2, "expired": 2,
+        "paid": 3, "preparing": 4, "delivery_failed": 5,
+        "delivering": 5, "completed": 6,
     }
     current = mapping.get(status, 1)
+    terminal_marks = {
+        "payment_failed": "❌", "cancelled": "⛔", "expired": "⌛",
+        "delivery_failed": "⚠️",
+    }
     lines = []
     for idx, label in enumerate(stages, 1):
-        mark = "✅" if idx < current or (idx == current and status == "completed") else ("🔄" if idx == current else "▫️")
+        if status == "completed":
+            mark = "✅"
+        elif idx < current:
+            mark = "✅"
+        elif idx == current:
+            mark = terminal_marks.get(status, "🔄")
+        else:
+            mark = "▫️"
         lines.append(f"{mark} {label}")
     return "\n".join(lines), current, len(stages)
 
 
 def format_order(order):
-    progress, current, total = _progress(order["status"])
+    status = order["status"]
+    progress, current, total = _progress(status)
     status_labels = {
-        "creating_payment": "MENYIAPKAN INVOICE", "awaiting_payment": "MENUNGGU PEMBAYARAN",
-        "paid": "PEMBAYARAN BERHASIL", "preparing": "SEDANG DIPROSES",
-        "delivering": "MENGIRIM PRODUK", "delivery_failed": "PERLU BANTUAN ADMIN",
-        "completed": "PESANAN SELESAI", "cancelled": "DIBATALKAN", "expired": "KEDALUWARSA",
+        "creating_payment": "MENYIAPKAN INVOICE",
+        "payment_failed": "INVOICE GAGAL DIBUAT",
+        "awaiting_payment": "MENUNGGU PEMBAYARAN",
+        "paid": "PEMBAYARAN BERHASIL",
+        "preparing": "SEDANG MENYIAPKAN AKSES",
+        "delivering": "SEDANG MENGIRIM AKSES",
+        "delivery_failed": "PENGIRIMAN TERKENDALA — ADMIN DIHUBUNGI",
+        "completed": "PESANAN SELESAI",
+        "cancelled": "PESANAN DIBATALKAN",
+        "expired": "INVOICE KEDALUWARSA",
     }
-    products = "\n".join(f"• {html.escape(i['product_name'])} × {i['quantity']} — Rp{i['unit_price'] * i['quantity']:,}" for i in order["items"])
-    events = "\n".join(f"• {html.escape(e['created_at'])} — {html.escape(e['status'])}: {html.escape(e['note'])}" for e in order["events"][-5:])
+    products = "\n".join(
+        f"• {html.escape(i['product_name'])} × {i['quantity']} — Rp{i['unit_price'] * i['quantity']:,}"
+        for i in order["items"]
+    )
+    payment = payment_store.get_payment_by_ref(order["order_ref"])
+    payment_info = ""
+    if payment:
+        payment_info = (
+            f"\n<b>Pembayaran</b>\n"
+            f"ID Transaksi: <code>{html.escape(str(payment['trx_id']))}</code>\n"
+            f"Nominal invoice: Rp{int(payment['amount']):,}\n"
+            f"Status gateway: {html.escape(str(payment['status']).upper())}\n"
+            f"Kedaluwarsa: {html.escape(str(payment.get('expires_at') or '-'))}\n"
+        )
+    events = "\n".join(
+        f"• {html.escape(e['created_at'])} — {html.escape(e['status'])}: {html.escape(e['note'])}"
+        for e in order["events"][-5:]
+    )
     return (
         f"<b>SIN DISTRICT — ORDER TRACKER</b>\n"
         f"ID: <code>{html.escape(order['order_ref'])}</code>\n"
-        f"Status: <b>{status_labels.get(order['status'], order['status'].upper())}</b>\n\n"
-        f"<b>Produk</b>\n{products}\n\n"
+        f"Status: <b>{status_labels.get(status, status.upper())}</b>\n\n"
+        f"<b>Rincian produk</b>\n{products}\n\n"
         f"Subtotal: Rp{order['subtotal']:,}\nDiskon: Rp{order['discount']:,}\n"
-        f"<b>Total: Rp{order['total']:,}</b>\n\n"
+        f"<b>Total pesanan: Rp{order['total']:,}</b>\n"
+        f"{payment_info}\n"
         f"<b>PROGRES {current}/{total}</b>\n{progress}\n\n"
-        f"<b>Riwayat aktivitas</b>\n{events or '-'}"
+        f"<b>Aktivitas terakhir</b>\n{events or '-'}"
     )
 
 
