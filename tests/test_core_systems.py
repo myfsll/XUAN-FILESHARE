@@ -2,7 +2,8 @@ import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import AsyncMock, SimpleNamespace, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import sin_fileshare_db as db
 import bot as appbot
