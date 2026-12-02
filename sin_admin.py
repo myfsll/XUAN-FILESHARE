@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import TelegramError
+from telegram.error import TelegramError, RetryAfter
 from telegram.ext import CommandHandler, CallbackQueryHandler
 
 import sin_fileshare_db as db
@@ -375,6 +375,15 @@ async def broadcast_confirm(update, context):
             await context.bot.send_message(uid, payload)
             ok += 1
             with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='sent' WHERE run_id=? AND user_id=?", (run_id,uid))
+        except RetryAfter as wait:
+            await asyncio.sleep(float(wait.retry_after) + 1)
+            try:
+                await context.bot.send_message(uid, payload)
+                ok += 1
+                with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='sent' WHERE run_id=? AND user_id=?", (run_id,uid))
+            except TelegramError:
+                failed += 1
+                with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='failed' WHERE run_id=? AND user_id=?", (run_id,uid))
         except TelegramError:
             failed += 1
             with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='failed' WHERE run_id=? AND user_id=?", (run_id,uid))
@@ -382,6 +391,16 @@ async def broadcast_confirm(update, context):
     with connection() as conn:
         conn.execute("UPDATE broadcast_runs SET success=?,failed=?,status='completed',finished_at=CURRENT_TIMESTAMP WHERE id=?", (ok,failed,run_id))
     await q.edit_message_text(f"Broadcast selesai. Berhasil: {ok}; gagal: {failed}.")
+
+
+async def cancelbroadcast(update, context):
+    if await _deny(update): return
+    with db.connection() as conn:
+        row = conn.execute("SELECT id FROM broadcast_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
+        if row:
+            conn.execute("UPDATE broadcast_runs SET status='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
+    context.application.bot_data.pop(f"broadcast:{row['id']}", None) if row else None
+    await update.effective_message.reply_text("Broadcast dibatalkan." if row else "Tidak ada broadcast berjalan.")
 
 
 async def broadcaststats(update, context):
@@ -405,7 +424,7 @@ def register(app):
         "setwelcome": setwelcome, "getwelcome": getwelcome, "setmaintenance": setmaintenance,
         "setlogchannel": setlogchannel, "backup": backup, "dbstats": dbstats,
         "dbcheck": dbcheck, "health": health, "broadcast": broadcast,
-        "broadcaststats": broadcaststats,
+        "broadcaststats": broadcaststats, "cancelbroadcast": cancelbroadcast,
     }
     for name, callback in commands.items():
         app.add_handler(CommandHandler(name, callback))
