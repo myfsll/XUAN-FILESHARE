@@ -5,6 +5,9 @@ from types import SimpleNamespace
 
 import sin_fileshare_db as db
 import sin_welcome
+import sin_district
+import sin_admin
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler
 
 
 class WelcomeAndReportTests(unittest.TestCase):
@@ -16,6 +19,33 @@ class WelcomeAndReportTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_store_welcome_and_admin_handlers_register_without_network(self):
+        app = (
+            Application.builder()
+            .token("123456:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN")
+            .job_queue(None)
+            .build()
+        )
+        sin_district.register(app)
+        sin_welcome.register(app)
+        sin_admin.register(app)
+        handlers = [
+            handler
+            for group_handlers in app.handlers.values()
+            for handler in group_handlers
+        ]
+        self.assertTrue(any(isinstance(h, CallbackQueryHandler) for h in handlers))
+        self.assertTrue(any(isinstance(h, MessageHandler) for h in handlers))
+        commands = {
+            command
+            for handler in handlers
+            if isinstance(handler, CommandHandler)
+            for command in handler.commands
+        }
+        self.assertIn("district", commands)
+        self.assertIn("reports", commands)
+        self.assertIn("district_retry", commands)
 
     def test_welcome_buttons_have_required_official_styles(self):
         rows = sin_welcome.welcome_keyboard().inline_keyboard
