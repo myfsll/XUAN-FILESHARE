@@ -127,6 +127,10 @@ def get_cart_items(user_id, mode):
     if mode not in {"listvip", "bulk"}:
         raise ValueError("Mode keranjang tidak valid.")
     with db.connection() as conn:
+        conn.execute(
+            "DELETE FROM district_cart_items WHERE user_id=? AND mode=? AND datetime(updated_at) < datetime('now','-7 days')",
+            (int(user_id), mode),
+        )
         rows = conn.execute(
             """SELECT c.product_id FROM district_cart_items c
                JOIN district_products p ON p.product_id=c.product_id
@@ -146,6 +150,10 @@ def toggle_cart_item(user_id, mode, product_id):
     if not product or not product["active"] or product["stock"] == 0:
         return False, "Produk tidak tersedia."
     with db.connection() as conn:
+        conn.execute(
+            "DELETE FROM district_cart_items WHERE user_id=? AND mode=? AND datetime(updated_at) < datetime('now','-7 days')",
+            (int(user_id), mode),
+        )
         exists = conn.execute(
             "SELECT 1 FROM district_cart_items WHERE user_id=? AND mode=? AND product_id=?",
             (int(user_id), mode, int(product_id)),
@@ -541,7 +549,7 @@ def _cart_totals(user_id, mode):
     return cart, products, total
 
 
-def _catalog_text(title, products, selected, total):
+def _catalog_text(title, products, selected, total, mode):
     lines = [f"<b>{title}</b>", ""]
     if not products:
         lines.append("Belum ada produk aktif.")
@@ -556,7 +564,8 @@ def _catalog_text(title, products, selected, total):
                 + (f"\n  {desc}" if desc else "")
             )
     selected_products = [p for p in products if str(p["product_id"]) in selected]
-    lines.extend(["", "<b>PILIHAN KAMU</b>"])
+    cart_title = "KERANJANG LIST VIP" if mode == "listvip" else "BORONG VIP — PILIHAN KAMU"
+    lines.extend(["", f"<b>{cart_title}</b>"])
     if selected_products:
         lines.extend(
             f"• {html.escape(p['name'])} × 1 — Rp{p['price']:,}"
@@ -640,14 +649,14 @@ async def start(update, context):
 async def _render_listvip(query, user_id):
     products = _catalog_products()
     selected, chosen_products, total = _cart_totals(user_id, "listvip")
-    text = _catalog_text("LIST VIP — KATALOG PRODUK", products, selected, total)
+    text = _catalog_text("LIST VIP — KATALOG PRODUK", products, selected, total, "listvip")
     await _edit_message(query, text, _listvip_keyboard(products, selected))
 
 
 async def _render_bulk(query, user_id):
     products = _catalog_products()
     selected, chosen_products, total = _cart_totals(user_id, "bulk")
-    text = _catalog_text("BORONG VIP — PILIH PRODUK", products, selected, total)
+    text = _catalog_text("BORONG VIP — PILIH PRODUK", products, selected, total, "bulk")
     await _edit_message(query, text, _bulk_keyboard(products, selected))
 
 
