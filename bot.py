@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import secrets
+import sqlite3
 
 from telegram import Update
 from telegram.constants import ParseMode
@@ -269,7 +270,7 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Link ini dapat digunakan berulang kali oleh banyak pengguna.",
             parse_mode=ParseMode.HTML,
         )
-    except (TelegramError, ValueError):
+    except (TelegramError, ValueError, sqlite3.Error):
         logger.exception("File upload/storage failed")
         await status.edit_text(
             "❌ Upload gagal. Periksa akses bot ke channel storage dan coba lagi."
