@@ -159,8 +159,21 @@ async def storage_info(update, context):
 
 async def cleanup(update, context):
     if await _deny(update): return
-    # Safe cleanup: remove only inactive upload state in this admin's own context; no file rows are purged.
-    await update.effective_message.reply_text("Cleanup aman selesai: tidak ada file aktif atau referensi batch yang dihapus. Session upload kedaluwarsa dibersihkan saat proses bot berjalan.")
+    now = time.monotonic()
+    expired_sessions = 0
+    removed_indexes = 0
+    for user_data in context.application.user_data.values():
+        session = user_data.get("sin_batch_upload")
+        if session and now - session.get("created", now) > 7200:
+            for code in session.get("codes", []):
+                if db.delete_file_if_unreferenced(code):
+                    removed_indexes += 1
+            user_data.pop("sin_batch_upload", None)
+            expired_sessions += 1
+    await update.effective_message.reply_text(
+        f"Cleanup selesai. Session kedaluwarsa: {expired_sessions}; indeks file orphan dihapus: {removed_indexes}. "
+        "Pesan sumber di channel storage tidak dihapus kerana message_id storage belum disimpan."
+    )
 
 
 async def batches(update, context):
