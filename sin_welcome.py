@@ -127,7 +127,7 @@ async def welcome_callback(update, context):
         context.user_data.pop("sin_report_pending", None)
         await show_report_menu(update, context, edit=True)
     else:
-        await query.answer("Menu tidak dikenal.", show_alert=True)
+        await _edit_or_send(query, "Menu tidak dikenal.", _back_welcome())
 
 
 async def report_callback(update, context):
@@ -158,7 +158,7 @@ async def report_callback(update, context):
         context.user_data.pop("sin_report_pending", None)
         await show_report_menu(update, context, edit=True)
     else:
-        await query.answer("Kategori laporan tidak valid.", show_alert=True)
+        await _edit_or_send(query, "Kategori laporan tidak valid.", _report_keyboard())
 
 
 def _save_report(user, category, message):
@@ -252,7 +252,7 @@ async def reports_command(update, context):
     await update.effective_message.reply_text("<b>20 LAPORAN TERBARU</b>\n" + "\n".join(lines), parse_mode=ParseMode.HTML)
 
 
-def register(app):
+def init_db():
     with db.connection() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS sin_reports (
             report_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -264,6 +264,10 @@ def register(app):
             status TEXT NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+
+
+def register(app):
+    init_db()
     app.add_handler(CallbackQueryHandler(welcome_callback, pattern=r"^welcome:"))
     app.add_handler(CallbackQueryHandler(report_callback, pattern=r"^report:"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, receive_report))
