@@ -632,7 +632,7 @@ async def callback(update, context):
 async def deliver_paid_order(application, order_ref):
     """Create unique one-member invite links; idempotent after successful delivery."""
     order = get_order(order_ref)
-    if not order or order["status"] == "completed":
+    if not order or order["status"] not in {"preparing", "delivery_failed", "delivering"}:
         return
     _set_order_status(order_ref, "delivering", "Pembayaran terverifikasi; membuat tautan akses.")
     links = []
