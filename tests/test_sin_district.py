@@ -193,6 +193,13 @@ class DistrictStoreTests(unittest.TestCase):
             {str(self.product_id): 1},
         )
 
+    def test_listvip_catalog_has_no_cart_or_checkout_step(self):
+        product = sin_district.get_product(self.product_id)
+        rendered = sin_district._listvip_text([product])
+        self.assertIn("langsung membuat pesanan", rendered)
+        self.assertNotIn("KERANJANG LIST VIP", rendered)
+        self.assertNotIn("LANJUT CHECKOUT", rendered)
+
     def test_listvip_and_bulk_keyboard_styles_and_actions(self):
         product = sin_district.get_product(self.product_id)
         list_rows = sin_district._listvip_keyboard([product], {})

@@ -702,11 +702,27 @@ async def start(update, context):
     await show_shop_menu(update, context)
 
 
+def _listvip_text(products):
+    lines = ["<b>LIST VIP — KATALOG PRODUK</b>", ""]
+    if not products:
+        lines.append("Belum ada produk aktif.")
+    else:
+        for product in products:
+            stock = "Stok unlimited" if product["stock"] == -1 else (
+                "Stok habis" if product["stock"] == 0 else f"Stok {product['stock']}"
+            )
+            description = html.escape((product.get("description") or "").strip())
+            line = f"• <b>{html.escape(product['name'])}</b> — Rp{product['price']:,} ({stock})"
+            if description:
+                line += f"\n  {description}"
+            lines.append(line)
+    lines.extend(["", "Tekan salah satu produk untuk langsung membuat pesanan dan invoice QRIS."])
+    return "\n".join(lines)
+
+
 async def _render_listvip(query, user_id):
     products = _catalog_products()
-    selected, chosen_products, total = _cart_totals(user_id, "listvip")
-    text = _catalog_text("LIST VIP — KATALOG PRODUK", products, selected, total, "listvip")
-    await _edit_message(query, text, _listvip_keyboard(products, selected))
+    await _edit_message(query, _listvip_text(products), _listvip_keyboard(products))
 
 
 async def _render_bulk(query, user_id):
@@ -991,6 +1007,7 @@ async def callback(update, context):
             await show_shop_menu(update, context, True)
         elif action == "listvip":
             context.user_data["district_cart_mode"] = "listvip"
+            clear_cart(q.from_user.id, "listvip")
             await _render_listvip(q, q.from_user.id)
         elif action == "bulk_vip":
             context.user_data["district_cart_mode"] = "bulk"
