@@ -15,7 +15,10 @@ def upload_keyboard():
 
 async def deliver_file(bot, chat_id, item):
     args = (chat_id, item["file_id"])
-    kwargs = {"caption": item.get("caption")}
+    kwargs = {
+        "caption": item.get("caption"),
+        "protect_content": db.get_setting("protect_content", "OFF") == "ON",
+    }
     kind = item["file_type"]
     for attempt in range(2):
         try:
