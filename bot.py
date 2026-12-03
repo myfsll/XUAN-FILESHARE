@@ -61,6 +61,8 @@ def build_admin_help_text() -> str:
         "/banned — Daftar pengguna diblokir.\n/userstats — Statistik pengguna.\n\n"
         "<b>2. File Management</b>\n"
         "/files [PAGE] — Daftar file.\n/fileinfo &lt;FILE_ID&gt; — Detail file.\n"
+        "/setprotection &lt;ON/OFF&gt; — Aktifkan/nonaktifkan perlindungan konten.\n"
+        "/protection — Lihat status perlindungan konten.\n"
         "/searchfile &lt;QUERY&gt; — Cari file.\n/deletefile &lt;FILE_ID&gt; — Hapus indeks file dengan konfirmasi.\n"
         "/storage — Informasi storage.\n/cleanup — Pembersihan aman.\n"
         "/createbatch — Mulai upload multi-file.\n/batches [PAGE] — Daftar batch.\n"
@@ -259,6 +261,35 @@ async def test_channels(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
+# ================= CONTENT PROTECTION =================
+async def setprotection(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        await update.effective_message.reply_text("⛔ Khusus admin.")
+        return
+    if len(context.args) != 1 or context.args[0].lower() not in {"on", "off"}:
+        await update.effective_message.reply_text(
+            "Format: /setprotection <ON/OFF>\nContoh: /setprotection on"
+        )
+        return
+    enabled = context.args[0].lower() == "on"
+    storage.set_setting("protect_content", "ON" if enabled else "OFF")
+    state = "AKTIF" if enabled else "NONAKTIF"
+    await update.effective_message.reply_text(
+        f"🔒 Perlindungan konten berhasil {state.lower()}. "
+        "Pengaturan berlaku untuk pengiriman file berikutnya, termasuk file batch."
+    )
+
+
+async def protection_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        await update.effective_message.reply_text("⛔ Khusus admin.")
+        return
+    enabled = storage.get_setting("protect_content", "OFF") == "ON"
+    await update.effective_message.reply_text(
+        "🔒 Perlindungan konten: " + ("AKTIF" if enabled else "NONAKTIF")
+    )
+
+
 # ================= /START =================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     storage.register_user(update.effective_user)
@@ -313,19 +344,23 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             if data["file_type"] == "photo":
                 sent = await context.bot.send_photo(
-                    chat_id, data["file_id"], caption=data["caption"]
+                    chat_id, data["file_id"], caption=data["caption"],
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
                 )
             elif data["file_type"] == "video":
                 sent = await context.bot.send_video(
-                    chat_id, data["file_id"], caption=data["caption"]
+                    chat_id, data["file_id"], caption=data["caption"],
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
                 )
             elif data["file_type"] == "audio":
                 sent = await context.bot.send_audio(
-                    chat_id, data["file_id"], caption=data["caption"]
+                    chat_id, data["file_id"], caption=data["caption"],
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
                 )
             else:
                 sent = await context.bot.send_document(
-                    chat_id, data["file_id"], caption=data["caption"]
+                    chat_id, data["file_id"], caption=data["caption"],
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
                 )
             await context.bot.send_message(
                 chat_id,
@@ -460,13 +495,25 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
             return
         try:
             if data["file_type"] == "photo":
-                sent = await context.bot.send_photo(query.message.chat_id, data["file_id"], caption=data["caption"])
+                sent = await context.bot.send_photo(
+                    query.message.chat_id, data["file_id"], caption=data["caption"],
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+                )
             elif data["file_type"] == "video":
-                sent = await context.bot.send_video(query.message.chat_id, data["file_id"], caption=data["caption"])
+                sent = await context.bot.send_video(
+                    query.message.chat_id, data["file_id"], caption=data["caption"],
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+                )
             elif data["file_type"] == "audio":
-                sent = await context.bot.send_audio(query.message.chat_id, data["file_id"], caption=data["caption"])
+                sent = await context.bot.send_audio(
+                    query.message.chat_id, data["file_id"], caption=data["caption"],
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+                )
             else:
-                sent = await context.bot.send_document(query.message.chat_id, data["file_id"], caption=data["caption"])
+                sent = await context.bot.send_document(
+                    query.message.chat_id, data["file_id"], caption=data["caption"],
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+                )
             await context.bot.send_message(
                 query.message.chat_id,
                 "✅ Subscription verified. File berhasil dikirim.",
@@ -653,6 +700,8 @@ def main():
     app.add_handler(CommandHandler("channels", list_channels))
     app.add_handler(CommandHandler("testchannels", test_channels))
     app.add_handler(CommandHandler("help", admin_help))
+    app.add_handler(CommandHandler("setprotection", setprotection))
+    app.add_handler(CommandHandler("protection", protection_status))
     app.add_handler(CommandHandler("createbatch", createbatch))
     app.add_handler(CommandHandler("kipaytest", kipaytest))
     app.add_handler(CommandHandler("kipaystatus", kipaystatus))
