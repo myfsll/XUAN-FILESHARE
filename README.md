@@ -103,6 +103,15 @@ The webhook validates the KiPay HMAC-SHA256 signature and timestamp, fetches the
 
 The customer-facing SIN DISTRICT catalogue, isolated shopping carts, KiPay checkout, order tracking, and automatic invite delivery are implemented in the `feature/sin-district-store` branch. Keep `KIPAY_MODE=sandbox` until live credentials, public webhook routing, merchant setup, and production approval have been verified.
 
+### Content protection
+
+Admin controls:
+- `/setprotection on` — enable Telegram protected content for future file deliveries.
+- `/setprotection off` — disable protected content.
+- `/protection` — show the current setting.
+
+The setting is stored in SQLite and defaults to OFF. When enabled, single-file and batch deliveries use Telegram's `protect_content` option to restrict forwarding and saving through Telegram clients. This is a platform restriction, not DRM; it cannot prevent screenshots, screen recording, or capture using another device.
+
 ### User and batch management
 
 - `/createbatch` — start a private, per-user multi-file upload session
