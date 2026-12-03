@@ -63,7 +63,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
              patch.object(appbot.storage, "get_file", return_value=file_data), \
              patch.object(appbot, "auto_delete", new=AsyncMock()):
             await appbot.start(update, context)
-        bot.send_document.assert_awaited_once_with(44, "telegram-file-id", caption="sample")
+        bot.send_document.assert_awaited_once_with(44, "telegram-file-id", caption="sample", protect_content=False)
         self.assertNotIn("Halo, selamat datang", message.reply_text.await_args.args[0])
 
     async def test_direct_file_link_remains_blocked_until_force_subscribe_passes(self):
@@ -114,6 +114,30 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             await appbot.start(update, context)
         get_file.assert_not_called()
         self.assertIn("diblokir", message.reply_text.await_args.args[0])
+
+    async def test_admin_can_toggle_persistent_content_protection(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123), effective_message=message,
+        )
+        context = SimpleNamespace(args=["on"])
+        with patch.object(appbot, "ADMIN_IDS", {123}):
+            await appbot.setprotection(update, context)
+            self.assertEqual(db.get_setting("protect_content"), "ON")
+            context.args = ["off"]
+            await appbot.setprotection(update, context)
+        self.assertEqual(db.get_setting("protect_content"), "OFF")
+
+    async def test_content_protection_status_is_admin_only(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123), effective_message=message,
+        )
+        context = SimpleNamespace()
+        db.set_setting("protect_content", "ON")
+        with patch.object(appbot, "ADMIN_IDS", {123}):
+            await appbot.protection_status(update, context)
+        self.assertIn("AKTIF", message.reply_text.await_args.args[0])
 
     async def test_admin_help_denies_non_admin(self):
         message = SimpleNamespace(reply_text=AsyncMock())
