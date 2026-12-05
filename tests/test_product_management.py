@@ -122,5 +122,94 @@ class ProductCommandRegistrationTests(unittest.TestCase):
                 db.DB_PATH = original_path
 
 
+
+
+class ProductManagementCommandGuardTests(unittest.IsolatedAsyncioTestCase):
+    async def test_admin_private_guard_authorizes_admin_and_denies_others(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import bot
+
+        admin_message = SimpleNamespace(reply_text=AsyncMock())
+        admin_update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=9001),
+            effective_chat=SimpleNamespace(type="private"),
+            effective_message=admin_message,
+        )
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            self.assertTrue(await products._guard_admin_private(admin_update))
+
+        denied_message = SimpleNamespace(reply_text=AsyncMock())
+        denied_update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=1234),
+            effective_chat=SimpleNamespace(type="private"),
+            effective_message=denied_message,
+        )
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            self.assertFalse(await products._guard_admin_private(denied_update))
+        denied_message.reply_text.assert_awaited_once()
+
+    async def test_admin_product_guard_rejects_group_chat(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import bot
+
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=9001),
+            effective_chat=SimpleNamespace(type="group"),
+            effective_message=message,
+        )
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            self.assertFalse(await products._guard_admin_private(update))
+        message.reply_text.assert_awaited_once()
+
+
+class ProductManagementCallbackFlowTests(ProductManagementDatabaseTests):
+    def test_change_menu_back_callback_accepts_change_session(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import bot
+
+        token = products._session(
+            SimpleNamespace(user_data={}), self.product_id, "change"
+        )
+        context = SimpleNamespace(user_data={
+            products.SESSION_KEY: {
+                "token": token,
+                "product_id": self.product_id,
+                "action": "change",
+                "created_at": products.time.time(),
+            }
+        })
+        user = SimpleNamespace(id=9001)
+        query = SimpleNamespace(
+            data=f"product_admin:view:{self.product_id}:{token}:0",
+            from_user=user,
+            message=SimpleNamespace(chat_id=9001),
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(),
+        )
+        update = SimpleNamespace(callback_query=query, effective_user=user)
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            asyncio.run(products.product_callback(update, context))
+        query.answer.assert_awaited_once()
+        query.edit_message_text.assert_awaited_once()
+
+
+class ProductManagementSessionExpiryTests(unittest.TestCase):
+    def test_expired_session_is_rejected_and_cleared(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        context = SimpleNamespace(user_data={})
+        with patch.object(products.time, "time", return_value=1000):
+            token = products._session(context, 42, "delete")
+        with patch.object(products.time, "time", return_value=1901):
+            self.assertIsNone(products._valid_session(context, token, 42, "delete"))
+        self.assertNotIn(products.SESSION_KEY, context.user_data)
+
+
 if __name__ == "__main__":
     unittest.main()
