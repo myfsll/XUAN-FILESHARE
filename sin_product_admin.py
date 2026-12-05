@@ -77,10 +77,9 @@ def _private_owner(query):
 
 
 def _button(label, action, style=None):
-    kwargs = {"text": label, "callback_data": PREFIX + action}
-    if style:
-        kwargs["style"] = style
-    return InlineKeyboardButton(**kwargs)
+    # Keep the optional argument for existing call sites, but do not send the
+    # Bot API style field: some Telegram API deployments reject button styles.
+    return InlineKeyboardButton(text=label, callback_data=PREFIX + action)
 
 
 def _single(buttons):
