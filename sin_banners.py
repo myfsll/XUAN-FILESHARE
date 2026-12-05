@@ -1,7 +1,7 @@
 """Persistent Telegram banner management for SIN DISTRICT and XUAN-FILESHARE."""
 import logging
 
-from telegram import InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup, InputMediaPhoto
 from telegram.error import TelegramError
 from telegram.ext import CommandHandler
 
@@ -80,11 +80,12 @@ async def render_page(target, context, banner_type, text, reply_markup=None, edi
     if edit and query and message:
         if file_id and getattr(message, "photo", None):
             try:
-                return await message.edit_caption(
-                    caption=text, reply_markup=reply_markup, parse_mode="HTML"
+                return await message.edit_media(
+                    media=InputMediaPhoto(media=file_id, caption=text, parse_mode="HTML"),
+                    reply_markup=reply_markup,
                 )
             except TelegramError:
-                logger.info("Could not edit existing banner caption; sending replacement", exc_info=True)
+                logger.info("Could not replace existing banner media; sending replacement", exc_info=True)
         elif not file_id:
             if message.text is not None:
                 return await message.edit_text(
