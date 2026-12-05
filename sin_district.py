@@ -700,6 +700,8 @@ def _bulk_keyboard(products, selected):
         chosen = pid in selected
         label = ("✓ " if chosen else "") + f"{p['name']} — Rp{p['price']:,}"
         rows.append([_button(label[:60], f"bulk:toggle:{pid}", "success" if chosen else "primary")])
+    rows = [rows[i] + (rows[i + 1] if i + 1 < len(rows) else [])
+            for i in range(0, len(rows), 2)]
     rows.extend([
         [_button("KOSONGKAN PILIHAN", "bulk:clear", "danger")],
         [_button("LANJUT CHECKOUT", "bulk:checkout", "success")],
@@ -1090,13 +1092,18 @@ async def callback(update, context):
                 if q.message.photo else None
             )
             if related_order and related_order.get("payment_message_id"):
-                await context.bot.edit_message_text(
-                    chat_id=related_order["qris_chat_id"],
-                    message_id=related_order["payment_message_id"],
-                    text="<b>SIN DISTRICT — DIGITAL STORE</b>\nPilih layanan toko yang ingin kamu gunakan.",
-                    reply_markup=_main_keyboard(),
-                    parse_mode=ParseMode.HTML,
+                import sin_banners
+                await sin_banners.send_page(
+                    context.bot, q.message.chat_id, "district",
+                    "<b>SIN DISTRICT — DIGITAL STORE</b>\nPilih layanan toko yang ingin kamu gunakan.",
+                    _main_keyboard(),
                 )
+                try:
+                    await context.bot.delete_message(
+                        related_order["qris_chat_id"], related_order["payment_message_id"]
+                    )
+                except TelegramError:
+                    logger.info("Could not remove previous invoice instruction for %s", related_order["order_ref"])
             else:
                 await show_shop_menu(update, context, True)
         elif action == "listvip":
@@ -1108,7 +1115,8 @@ async def callback(update, context):
             await _render_bulk(q, q.from_user.id, context)
         elif action == "history":
             rows = list_user_orders(q.from_user.id)
-            kb = [[_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}")] for r in rows]
+            order_buttons = [_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}", "primary") for r in rows]
+            kb = [order_buttons[i:i + 2] for i in range(0, len(order_buttons), 2)]
             kb.append([_button("KEMBALI", "district:menu", "danger")])
             await _edit_message(q, "<b>RIWAYAT ORDER</b>\nPilih pesanan untuk melihat progres.", InlineKeyboardMarkup(kb))
         elif action == "help":
@@ -1206,26 +1214,29 @@ async def callback(update, context):
                     await q.message.delete()
                 except TelegramError:
                     logger.warning("Could not delete legacy QRIS message for %s", order_ref, exc_info=True)
-            edited = False
+            # Re-read after the gateway request and local CAS. A concurrent paid webhook
+            # always wins over the cancellation UI and is never presented as cancelled.
+            latest_order = get_order(order_ref, q.from_user.id)
+            if latest_order and latest_order["status"] in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
+                result_text = "Pembayaran berhasil terdeteksi. Pesanan tetap diproses dan tidak dibatalkan."
+                if latest_order["status"] in {"paid", "preparing", "delivery_failed"}:
+                    mark_paid(order_ref)
+                    await deliver_paid_order(context.application, order_ref)
+            page_text = (
+                f"<b>{html.escape(result_text)}</b>\n\n"
+                "<b>SIN DISTRICT — DIGITAL STORE</b>\nPilih layanan toko yang ingin kamu gunakan."
+            )
+            import sin_banners
+            await sin_banners.send_page(
+                context.bot, qris_chat_id, "district", page_text, _main_keyboard()
+            )
             if latest_order and latest_order.get("payment_message_id"):
                 try:
-                    await context.bot.edit_message_text(
-                        chat_id=qris_chat_id,
-                        message_id=latest_order["payment_message_id"],
-                        text=f"<b>{html.escape(result_text)}</b>\n\n<b>SIN DISTRICT — DIGITAL STORE</b>\nPilih layanan toko yang ingin kamu gunakan.",
-                        reply_markup=_main_keyboard(),
-                        parse_mode=ParseMode.HTML,
+                    await context.bot.delete_message(
+                        chat_id=qris_chat_id, message_id=latest_order["payment_message_id"]
                     )
-                    edited = True
                 except TelegramError:
-                    logger.info("Could not edit invoice instruction for %s", order_ref, exc_info=True)
-            if not edited:
-                await context.bot.send_message(
-                    chat_id=q.message.chat_id,
-                    text=f"<b>{html.escape(result_text)}</b>\n\n<b>SIN DISTRICT — DIGITAL STORE</b>\nPilih layanan toko yang ingin kamu gunakan.",
-                    reply_markup=_main_keyboard(),
-                    parse_mode=ParseMode.HTML,
-                )
+                    logger.info("Could not remove previous invoice instruction for %s", order_ref, exc_info=True)
         else:
             await _edit_message(q, "Aksi menu tidak dikenal.", _main_keyboard(), parse_mode=None)
 
