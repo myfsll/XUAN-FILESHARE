@@ -144,10 +144,13 @@ async def render_page(target, context, banner_type, text, reply_markup=None, edi
 async def send_page(bot_client, chat_id, banner_type, text, reply_markup=None):
     file_id = get_banner(banner_type)
     if file_id:
-        return await bot_client.send_photo(
-            chat_id=chat_id, photo=file_id, caption=text,
-            reply_markup=reply_markup, parse_mode="HTML",
-        )
+        try:
+            return await bot_client.send_photo(
+                chat_id=chat_id, photo=file_id, caption=text,
+                reply_markup=reply_markup, parse_mode="HTML",
+            )
+        except TelegramError:
+            logger.exception("Banner photo send failed for %s; sending text menu", banner_type)
     return await bot_client.send_message(
         chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode="HTML"
     )
