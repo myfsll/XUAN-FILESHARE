@@ -14,6 +14,11 @@ CATEGORIES = {
         "district_addproduct": ("/district_addproduct <HARGA> | <CHAT_ID> | <NAMA> | <DESKRIPSI>", "Menambahkan produk dan memverifikasi akses bot ke tujuan."),
         "district_products": ("/district_products", "Menampilkan produk, harga, stok, dan status aktif."),
         "district_stock": ("/district_stock <PRODUCT_ID> <STOK|-1>", "Mengubah stok; -1 berarti unlimited."),
+        "deleteproduct": ("/deleteproduct <PRODUCT_ID>", "Mengarsipkan produk setelah konfirmasi; order lama dipertahankan."),
+        "changeproduct": ("/changeproduct <PRODUCT_ID>", "Mengubah nama, harga, deskripsi, banner, atau status produk."),
+        "productid": ("/productid [PRODUCT_ID]", "Melihat daftar ID produk atau detail satu produk."),
+        "products": ("/products", "Alias daftar produk admin."),
+
     }),
     "banner": ("HELP BANNER", {
         "setbanner": ("/setbanner <welcome|district|listvip|bulkvip>", "Meminta foto baru untuk banner menu."),

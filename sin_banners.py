@@ -212,11 +212,23 @@ async def receive_banner_photo(update, context):
         await message.reply_text("Format tidak valid. Kirim foto Telegram, bukan dokumen atau video.")
         return True
     photo = message.photo[-1]
+    previous_product_banner = None
+    if pending["banner_type"] == "product":
+        previous_product_banner = get_banner("product", pending.get("product_id", 0))
     try:
         save_banner(
             pending["banner_type"], photo.file_id, update.effective_user.id,
             pending.get("product_id", 0),
         )
+        if pending["banner_type"] == "product":
+            import sin_product_admin
+            try:
+                sin_product_admin.audit_product_banner(
+                    update.effective_user.id, pending.get("product_id", 0),
+                    had_previous=bool(previous_product_banner),
+                )
+            except Exception:
+                logger.exception("Product banner saved but audit logging failed")
     except Exception:
         logger.exception("Could not save SIN banner")
         await message.reply_text("Gagal menyimpan banner. Banner sebelumnya tetap dipertahankan.")

@@ -701,7 +701,7 @@ def _listvip_keyboard(products, selected=None):
     from keyboard_layout import build_single_column_keyboard
     buttons = [
         _button(
-            f"{product['name']} — Rp{product['price']:,}"[:60],
+            f"{product['name']} — Rp{product['price']:,}"[:36],
             f"listvip:select:{product['product_id']}", "success",
         )
         for product in products
@@ -718,7 +718,7 @@ def _bulk_keyboard(products, selected):
         chosen = product_id in selected
         label = ("✓ " if chosen else "") + f"{product['name']} — Rp{product['price']:,}"
         buttons.append(_button(
-            label[:60], f"bulk:toggle:{product_id}",
+            label[:36], f"bulk:toggle:{product_id}",
             "success" if chosen else "primary",
         ))
     buttons.extend([
@@ -1565,9 +1565,10 @@ async def history_command(update, context):
     if not rows:
         await update.effective_message.reply_text("Belum ada riwayat order.")
         return
+    from keyboard_layout import build_adaptive_keyboard, build_single_column_keyboard
     order_buttons = [_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}", "primary") for r in rows]
-    kb = [order_buttons[i:i + 2] for i in range(0, len(order_buttons), 2)]
-    kb.append([_button("KEMBALI", "district:menu", "danger")])
+    kb = list(build_adaptive_keyboard(order_buttons, max_label_length=24).inline_keyboard)
+    kb.extend(build_single_column_keyboard([_button("KEMBALI", "district:menu", "danger")]).inline_keyboard)
     await update.effective_message.reply_text("Pilih pesanan:", reply_markup=InlineKeyboardMarkup(kb))
 
 

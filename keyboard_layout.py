@@ -1,13 +1,37 @@
-"""Shared inline-keyboard layout helpers.
+"""Shared compact inline-keyboard layout helpers.
 
-Telegram determines button width from label text and client width; these helpers
-only arrange buttons into rows and never inject padding or fixed-width styling.
+Telegram sizes buttons from their text and the client layout; the Bot API has no
+pixel/percentage width property. Keep labels concise and adapt row composition.
 """
 from telegram import InlineKeyboardMarkup
 
+DEFAULT_TWO_COLUMN_LABEL_LIMIT = 20
+
 
 def build_two_column_keyboard(buttons):
-    """Arrange buttons into rows of at most two, preserving input order."""
+    """Pack short labels in pairs; long labels receive their own full row."""
+    items = list(buttons)
+    rows = []
+    pending = []
+    for button in items:
+        label = str(getattr(button, "text", ""))
+        if len(label) > DEFAULT_TWO_COLUMN_LABEL_LIMIT:
+            if pending:
+                rows.append(pending)
+                pending = []
+            rows.append([button])
+            continue
+        pending.append(button)
+        if len(pending) == 2:
+            rows.append(pending)
+            pending = []
+    if pending:
+        rows.append(pending)
+    return InlineKeyboardMarkup(rows)
+
+
+def build_two_column_keyboard_strict(buttons):
+    """Strict two-column packing for call sites that explicitly need it."""
     items = list(buttons)
     return InlineKeyboardMarkup([items[i:i + 2] for i in range(0, len(items), 2)])
 
@@ -15,3 +39,24 @@ def build_two_column_keyboard(buttons):
 def build_single_column_keyboard(buttons):
     """Arrange each button on its own row."""
     return InlineKeyboardMarkup([[button] for button in buttons])
+
+
+def build_adaptive_keyboard(buttons, max_label_length=DEFAULT_TWO_COLUMN_LABEL_LIMIT):
+    """Pair short labels and isolate long or action-heavy labels."""
+    rows = []
+    pending = []
+    for button in buttons:
+        label = str(getattr(button, "text", ""))
+        if len(label) > max_label_length:
+            if pending:
+                rows.append(pending)
+                pending = []
+            rows.append([button])
+        else:
+            pending.append(button)
+            if len(pending) == 2:
+                rows.append(pending)
+                pending = []
+    if pending:
+        rows.append(pending)
+    return InlineKeyboardMarkup(rows)
