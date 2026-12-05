@@ -152,6 +152,18 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertNotEqual(session["quoted_price"], product["price"])
         self.assertFalse(sin_district.confirm_product_session("invalid-token", 12345))
 
+    def test_create_order_rejects_price_change_inside_database_transaction(self):
+        token = sin_district.create_product_confirmation(12345, self.product_id, 50000)
+        with db.connection() as conn:
+            conn.execute("UPDATE district_products SET price=60000 WHERE product_id=?", (self.product_id,))
+        with self.assertRaisesRegex(ValueError, "Harga produk"):
+            sin_district.create_order(
+                12345, {str(self.product_id): 1},
+                idempotency_key=f"listvip:12345:{token}",
+                expected_prices={str(self.product_id): 50000},
+            )
+        self.assertEqual(sin_district.get_product(self.product_id)["stock"], 5)
+
     def test_voucher_fixed_discount(self):
         sin_district.create_voucher("HEMAT5", "fixed", 5000, min_total=30000)
         order = sin_district.create_order(12345, {str(self.product_id): 1}, "HEMAT5")
