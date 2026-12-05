@@ -158,6 +158,13 @@ async def admin_help(update, context):
     if not _admin(update):
         await update.effective_message.reply_text("⛔ Command /help dan Help Center hanya tersedia untuk admin.")
         return
+    # Never expose the admin command catalogue in a group or supergroup.
+    # Otherwise a permitted admin could inadvertently reveal it to ordinary members.
+    if not update.effective_chat or update.effective_chat.type != "private":
+        await update.effective_message.reply_text(
+            "Demi keamanan, Help Center admin hanya dapat dibuka melalui chat pribadi bot."
+        )
+        return
     if not _available_categories(context.application):
         await update.effective_message.reply_text("Help Center belum memiliki command admin yang terdaftar.")
         return
