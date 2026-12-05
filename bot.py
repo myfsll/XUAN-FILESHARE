@@ -101,7 +101,12 @@ def build_admin_help_text() -> str:
         "/testimoni — Kirim contoh testimoni ke channel.\n"
         "/deltestichannel — Hapus channel dengan konfirmasi.\n"
         "/retrytestimoni &lt;ORDER_ID&gt; — Ulangi publikasi testimoni PAID.\n"
-        "/reports — Daftar laporan bug/CS terbaru."
+        "/reports — Daftar laporan bug/CS terbaru.\n"
+        "/setbanner welcome|district|listvip|bulkvip — Atur banner menu.\n"
+        "/bannerlist — Lihat banner yang tersimpan.\n/deletebanner <TYPE> — Hapus banner menu.\n"
+        "/setproductbanner <PRODUCT_ID> — Atur foto sampel produk.\n"
+        "/deleteproductbanner <PRODUCT_ID> — Hapus foto sampel produk.\n"
+        "/productbanners — Daftar foto sampel produk."
     )
 
 async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -394,6 +399,11 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if storage.get_setting("maintenance", "OFF") == "ON" and not is_admin(update):
         await update.effective_message.reply_text("🛠 Bot sedang maintenance.")
         return
+    if context.user_data.get("sin_pending_banner"):
+        import sin_banners
+        if await sin_banners.receive_banner_photo(update, context):
+            return
+
     if not await subscription_gate(update, context):
         return
 
@@ -709,6 +719,8 @@ def main():
     app.add_handler(CallbackQueryHandler(batch_upload_callback, pattern=r"^sin_batch_(?:add|finish|cancel)$"))
     import sin_admin
     sin_admin.register(app)
+    import sin_banners
+    sin_banners.register(app)
     import sin_district
     sin_district.register(app)
     import sin_welcome
