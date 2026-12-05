@@ -62,6 +62,7 @@ class WelcomeAndReportTests(unittest.TestCase):
         self.assertEqual([button.style for button in buttons], [
             "success", "success", "success"
         ])
+        self.assertEqual([len(row) for row in rows], [2, 1])
 
     def test_banner_file_ids_persist_and_can_be_replaced_or_deleted(self):
         import sin_banners
