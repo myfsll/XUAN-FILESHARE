@@ -33,15 +33,16 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         call = message.reply_text.await_args
         self.assertIn("WELCOME TO XUAN-FILESHARE", call.args[0])
         keyboard = call.kwargs["reply_markup"].inline_keyboard
-        buttons = [row[0] for row in keyboard]
+        buttons = [button for row in keyboard for button in row]
         self.assertEqual(
             [button.callback_data for button in buttons],
             ["welcome:district", "welcome:fileshare", "welcome:report"],
         )
         self.assertEqual(
             [button.style for button in buttons],
-            ["success", "success", "danger"],
+            ["success", "success", "success"],
         )
+        self.assertEqual([len(row) for row in keyboard], [2, 1])
 
     async def test_start_deep_link_still_delivers_file_without_welcome(self):
         message = SimpleNamespace(reply_text=AsyncMock())
