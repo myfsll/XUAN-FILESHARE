@@ -51,77 +51,6 @@ def welcome_keyboard() -> InlineKeyboardMarkup:
     return build_welcome_keyboard()
 
 
-def build_admin_help_text() -> str:
-    """Only commands installed by sin_admin plus core handlers."""
-    return (
-        "<b>SIN - FILE SHARE | ADMIN HELP</b>\n\n"
-        "<b>1. User Management</b>\n"
-        "/users [PAGE] — Daftar pengguna.\n/userinfo &lt;USER_ID&gt; — Detail pengguna.\n"
-        "/ban &lt;USER_ID&gt; — Blokir pengguna.\n/unban &lt;USER_ID&gt; — Buka blokir.\n"
-        "/banned — Daftar pengguna diblokir.\n/userstats — Statistik pengguna.\n\n"
-        "<b>2. File Management</b>\n"
-        "/files [PAGE] — Daftar file.\n/fileinfo &lt;FILE_ID&gt; — Detail file.\n"
-        "/setprotection &lt;ON/OFF&gt; — Aktifkan/nonaktifkan perlindungan konten.\n"
-        "/protection — Lihat status perlindungan konten.\n"
-        "/searchfile &lt;QUERY&gt; — Cari file.\n/deletefile &lt;FILE_ID&gt; — Hapus indeks file dengan konfirmasi.\n"
-        "/storage — Informasi storage.\n/cleanup — Pembersihan aman.\n"
-        "/createbatch — Mulai upload multi-file.\n/batches [PAGE] — Daftar batch.\n"
-        "/batchinfo &lt;BATCH_ID&gt; — Detail batch.\n/deletebatch &lt;BATCH_ID&gt; — Nonaktifkan batch.\n"
-        "/searchbatch &lt;QUERY&gt; — Cari batch.\n/batch_stats — Statistik batch.\n"
-        "/setbatchlimit &lt;NUMBER&gt; — Atur batas file batch.\n\n"
-        "<b>3. Force Subscribe Management</b>\n"
-        "/addchannel &lt;CHAT_ID&gt; — Tambah channel wajib.\n/delchannel &lt;CHAT_ID&gt; — Hapus channel wajib.\n"
-        "/channels — Daftar channel wajib.\n/testchannels — Uji akses bot.\n\n"
-        "<b>4. Broadcast Management</b>\n"
-        "/broadcast &lt;TEXT&gt; — Siapkan broadcast teks dengan konfirmasi.\n"
-        "/broadcaststats — Statistik broadcast terakhir.\n/cancelbroadcast — Batalkan broadcast berjalan.\n\n"
-        "<b>5. Bot Configuration</b>\n"
-        "/setwelcome &lt;TEXT&gt; — Atur welcome message.\n/getwelcome — Lihat welcome aktif.\n"
-        "/setlogchannel &lt;CHAT_ID&gt; — Simpan ID channel log.\n/setmaintenance &lt;ON/OFF&gt; — Mode maintenance.\n"
-        "/botinfo — Informasi bot.\n\n"
-        "<b>6. Statistics &amp; Monitoring</b>\n"
-        "/stats — Statistik keseluruhan.\n/uptime — Durasi bot aktif.\n/ping — Respons bot.\n"
-        "/system — CPU/RAM jika psutil tersedia.\n/activity — Ringkasan aktivitas.\n/logs — Info log hosting.\n\n"
-        "<b>7. Maintenance &amp; Database</b>\n"
-        "/backup — Buat dan kirim backup SQLite.\n/dbstats — Statistik database.\n"
-        "/dbcheck — Integrity check.\n/health — Pemeriksaan kesehatan.\n\n"
-        "<b>8. Payment Gateway</b>\n"
-        "/kipaytest &lt;AMOUNT&gt; — Buat QRIS sandbox untuk pengujian admin.\n"
-        "/kipaystatus &lt;TRX_ID&gt; — Periksa status dan rekonsiliasi transaksi.\n"
-        "/kipaysimulate &lt;TRX_ID&gt; — Simulasikan pembayaran sandbox.\n\n"
-        "<b>9. SIN DISTRICT Store</b>\n"
-        "/district_products — Daftar produk.\n/district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI — Tambah produk.\n"
-        "/district_stock &lt;ID&gt; &lt;STOK|-1&gt; — Atur stok.\n/district_orders — Daftar order.\n"
-        "/district_order &lt;ORDER_REF&gt; — Detail dan progres order.\n"
-        "/district_voucher CODE percent|fixed VALUE [MIN] — Buat voucher.\n"
-        "/district_retry &lt;ORDER_REF&gt; — Ulangi pengiriman.\n"
-        "/district_testimonial &lt;ORDER_REF&gt; — Buat format testimoni lama.\n"
-        "/settestichannel &lt;CHANNEL_ID&gt; — Atur channel publikasi testimoni.\n"
-        "/testichannel — Cek channel dan izin publikasi.\n"
-        "/testimoni — Kirim contoh testimoni ke channel.\n"
-        "/deltestichannel — Hapus channel dengan konfirmasi.\n"
-        "/retrytestimoni &lt;ORDER_ID&gt; — Ulangi publikasi testimoni PAID.\n"
-        "/reports — Daftar laporan bug/CS terbaru.\n"
-        "/setbanner welcome|district|listvip|bulkvip — Atur banner menu.\n"
-        "/bannerlist — Lihat banner yang tersimpan.\n/deletebanner <TYPE> — Hapus banner menu.\n"
-        "/setproductbanner <PRODUCT_ID> — Atur foto sampel produk.\n"
-        "/deleteproductbanner <PRODUCT_ID> — Hapus foto sampel produk.\n"
-        "/productbanners — Daftar foto sampel produk."
-    )
-
-async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_admin(update):
-        await update.effective_message.reply_text(
-            "⛔ Command /help ini hanya tersedia untuk admin."
-        )
-        return
-    await update.effective_message.reply_text(
-        build_admin_help_text(),
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
-
-
 async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     """Gate every user entry point. Errors fail closed."""
     channels = storage.list_required_channels()
@@ -709,7 +638,6 @@ def main():
     app.add_handler(CommandHandler("delchannel", del_channel))
     app.add_handler(CommandHandler("channels", list_channels))
     app.add_handler(CommandHandler("testchannels", test_channels))
-    app.add_handler(CommandHandler("help", admin_help))
     app.add_handler(CommandHandler("setprotection", setprotection))
     app.add_handler(CommandHandler("protection", protection_status))
     app.add_handler(CommandHandler("createbatch", createbatch))
@@ -725,6 +653,8 @@ def main():
     sin_district.register(app)
     import sin_welcome
     sin_welcome.register(app)
+    import admin_help_center
+    admin_help_center.register(app)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(
         check_subscription_callback, pattern="^sin_check_subscription$"
