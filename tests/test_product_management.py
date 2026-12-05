@@ -75,15 +75,17 @@ class ProductManagementDatabaseTests(unittest.TestCase):
         self.assertEqual(rows[0]["success"], 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
-
+class ProductSessionSecurityTests(unittest.TestCase):
     def test_session_is_bound_to_admin_action_and_product(self):
         from types import SimpleNamespace
         context = SimpleNamespace(user_data={})
-        token = products._session(context, self.product_id, "delete")
-        self.assertIsNotNone(products._valid_session(context, token, self.product_id, "delete"))
-        self.assertIsNone(products._valid_session(context, token, self.product_id, "change"))
-        self.assertIsNone(products._valid_session(context, token, self.product_id + 1, "delete"))
-        self.assertIsNone(products._valid_session(context, "other-token", self.product_id, "delete"))
+        token = products._session(context, 42, "delete")
+        self.assertIsNotNone(products._valid_session(context, token, 42, "delete"))
+        self.assertIsNone(products._valid_session(context, token, 42, "change"))
+        self.assertIsNone(products._valid_session(context, token, 43, "delete"))
+        self.assertIsNone(products._valid_session(context, "other-token", 42, "delete"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -229,8 +229,16 @@ async def receive_banner_photo(update, context):
                 )
             except Exception:
                 logger.exception("Product banner saved but audit logging failed")
-    except Exception:
+    except Exception as exc:
         logger.exception("Could not save SIN banner")
+        if pending["banner_type"] == "product":
+            try:
+                import sin_product_admin
+                sin_product_admin.audit_product_banner_failure(
+                    update.effective_user.id, pending.get("product_id", 0), exc
+                )
+            except Exception:
+                logger.exception("Could not record failed product-banner update")
         await message.reply_text("Gagal menyimpan banner. Banner sebelumnya tetap dipertahankan.")
         return True
     context.user_data.pop("sin_pending_banner", None)

@@ -47,6 +47,22 @@ def _deny(update):
     return not _admin(update)
 
 
+def _private_update(update):
+    chat = getattr(update, "effective_chat", None)
+    if chat is None:
+        chat = getattr(getattr(update, "effective_message", None), "chat", None)
+    return bool(chat and getattr(chat, "type", None) == "private")
+
+
+async def _guard_admin_private(update):
+    if not await _guard_admin_private(update):
+        return False
+    if not _private_update(update):
+        await update.effective_message.reply_text("Demi keamanan, pengelolaan produk hanya dapat digunakan melalui chat pribadi bot.")
+        return False
+    return True
+
+
 def _private_owner(query):
     return bool(query.message and query.message.chat_id == query.from_user.id)
 
@@ -218,8 +234,7 @@ def _parse_id(context):
 
 
 async def productid_command(update, context):
-    if _deny(update):
-        await update.effective_message.reply_text("⛔ Khusus admin.")
+    if not await _guard_admin_private(update):
         return
     if not context.args:
         await _show_list(update.effective_message, context)
@@ -240,15 +255,13 @@ async def productid_command(update, context):
 
 
 async def products_alias(update, context):
-    if _deny(update):
-        await update.effective_message.reply_text("⛔ Khusus admin.")
+    if not await _guard_admin_private(update):
         return
     await _show_list(update.effective_message, context)
 
 
 async def deleteproduct_command(update, context):
-    if _deny(update):
-        await update.effective_message.reply_text("⛔ Khusus admin.")
+    if not await _guard_admin_private(update):
         return
     product_id = _parse_id(context)
     if product_id is None:
@@ -271,8 +284,7 @@ async def deleteproduct_command(update, context):
 
 
 async def changeproduct_command(update, context):
-    if _deny(update):
-        await update.effective_message.reply_text("⛔ Khusus admin.")
+    if not await _guard_admin_private(update):
         return
     product_id = _parse_id(context)
     if product_id is None:
@@ -408,6 +420,8 @@ async def receive_product_field(update, context):
     if _deny(update):
         context.user_data.pop(PENDING_KEY, None)
         return
+    if not _private_update(update):
+        return
     message = update.effective_message
     value = (message.text or "").strip()
     field = pending["field"]
@@ -532,8 +546,8 @@ async def product_callback(update, context):
         return
 
     if action == "field":
-        if len(payload) != 4 or not _valid_session(context, payload[3], payload[2]):
-            await query.answer("Sesi perubahan produk tidak valid.", show_alert=True)
+        if len(payload) != 4 or not _valid_session(context, payload[3], payload[2], "change"):
+            await query.edit_message_text("Sesi perubahan produk tidak valid atau kedaluwarsa.")
             return
         field, pid, token = payload[1], int(payload[2]), payload[3]
         product = _product(pid)
