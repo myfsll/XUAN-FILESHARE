@@ -71,12 +71,12 @@ def list_banners():
         ).fetchall()]
 
 
-async def render_page(target, context, banner_type, text, reply_markup=None, edit=False):
+async def render_page(target, context, banner_type, text, reply_markup=None, edit=False, product_id=None):
     """Render text/photo without trying to change a message's media type in-place."""
     query = getattr(target, "callback_query", None)
     message = query.message if query else getattr(target, "effective_message", None)
     chat_id = message.chat_id if message else target.effective_chat.id
-    file_id = get_banner(banner_type)
+    file_id = get_banner(banner_type, product_id)
     if edit and query and message:
         if file_id and getattr(message, "photo", None):
             try:
@@ -116,6 +116,18 @@ async def render_page(target, context, banner_type, text, reply_markup=None, edi
     if message:
         return await message.reply_text(text, reply_markup=reply_markup, parse_mode="HTML")
     return await context.bot.send_message(
+        chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode="HTML"
+    )
+
+
+async def send_page(bot_client, chat_id, banner_type, text, reply_markup=None):
+    file_id = get_banner(banner_type)
+    if file_id:
+        return await bot_client.send_photo(
+            chat_id=chat_id, photo=file_id, caption=text,
+            reply_markup=reply_markup, parse_mode="HTML",
+        )
+    return await bot_client.send_message(
         chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode="HTML"
     )
 
