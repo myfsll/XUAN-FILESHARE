@@ -3,6 +3,7 @@ import html
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
+from telegram.error import TelegramError
 from telegram.ext import CallbackQueryHandler, CommandHandler
 
 PREFIX = "admin_help:"
@@ -153,7 +154,7 @@ async def _replace_with_text(query, text, markup):
     )
     try:
         await message.delete()
-    except Exception:
+    except TelegramError:
         # The replacement is already visible; failure to remove the old menu
         # must not make navigation fail.
         import logging
@@ -169,7 +170,7 @@ async def _edit_or_send(query, text, markup):
     if message.text is not None:
         try:
             return await message.edit_text(text, **kwargs)
-        except Exception:
+        except TelegramError:
             return await _replace_with_text(query, text, markup)
 
     is_media = bool(
@@ -185,7 +186,7 @@ async def _edit_or_send(query, text, markup):
                 return await message.edit_caption(
                     caption=text, reply_markup=markup, parse_mode=ParseMode.HTML
                 )
-            except Exception:
+            except TelegramError:
                 pass
         return await _replace_with_text(query, text, markup)
 
