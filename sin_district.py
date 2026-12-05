@@ -1263,13 +1263,11 @@ async def callback(update, context):
         elif action == "confirm" and len(parts) == 3:
             session = get_product_confirmation(parts[2], q.from_user.id)
             if not session:
-                await q.answer("Sesi konfirmasi tidak valid atau kedaluwarsa.", show_alert=True)
+                await _edit_message(q, "Sesi konfirmasi tidak valid atau kedaluwarsa. Silakan pilih produk kembali.", _main_keyboard(), parse_mode=None)
                 return
-            await q.answer()
             await _checkout_listvip(q, context, int(session["product_id"]), parts[2])
         elif action == "cancelconfirm" and len(parts) == 3:
             cancel_product_session(parts[2], q.from_user.id)
-            await q.answer("Pemilihan produk dibatalkan.")
             context.user_data.pop("district_cart_mode", None)
             await show_shop_menu(update, context, True)
         elif action == "checkout":
