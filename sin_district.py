@@ -644,13 +644,17 @@ def _button(text, callback_data, style=None):
 
 
 def _main_keyboard():
-    return InlineKeyboardMarkup([
-        [_button("LIST VIP", "district:listvip", "success"),
-         _button("BORONG VIP", "district:bulk_vip", "success")],
-        [_button("RIWAYAT ORDER", "district:history", "success"),
-         _button("HELP / CUSTOMER SERVICE", "district:help", "success")],
-        [_button("KEMBALI KE WELCOME", "welcome:home", "danger")],
-    ])
+    from keyboard_layout import build_two_column_keyboard, build_single_column_keyboard
+    rows = list(build_two_column_keyboard([
+        _button("LIST VIP", "district:listvip", "success"),
+        _button("BORONG VIP", "district:bulk_vip", "success"),
+        _button("RIWAYAT ORDER", "district:history", "success"),
+        _button("HELP / CUSTOMER SERVICE", "district:help", "success"),
+    ]).inline_keyboard)
+    rows.extend(build_single_column_keyboard([
+        _button("KEMBALI KE WELCOME", "welcome:home", "danger")
+    ]).inline_keyboard)
+    return InlineKeyboardMarkup(rows)
 
 
 def _catalog_products():
@@ -703,21 +707,22 @@ def _listvip_keyboard(products, selected=None):
 
 
 def _bulk_keyboard(products, selected):
-    rows = []
-    for p in products:
-        pid = str(p["product_id"])
-        chosen = pid in selected
-        label = ("✓ " if chosen else "") + f"{p['name']} — Rp{p['price']:,}"
-        rows.append([_button(label[:60], f"bulk:toggle:{pid}", "success" if chosen else "primary")])
-    rows = [rows[i] + (rows[i + 1] if i + 1 < len(rows) else [])
-            for i in range(0, len(rows), 2)]
-    rows.extend([
-        [_button("KOSONGKAN PILIHAN", "bulk:clear", "danger")],
-        [_button("LANJUT CHECKOUT", "bulk:checkout", "success")],
-        [_button("KEMBALI", "bulk:back", "danger")],
+    from keyboard_layout import build_single_column_keyboard
+    buttons = []
+    for product in products:
+        product_id = str(product["product_id"])
+        chosen = product_id in selected
+        label = ("✓ " if chosen else "") + f"{product['name']} — Rp{product['price']:,}"
+        buttons.append(_button(
+            label[:60], f"bulk:toggle:{product_id}",
+            "success" if chosen else "primary",
+        ))
+    buttons.extend([
+        _button("KOSONGKAN PILIHAN", "bulk:clear", "danger"),
+        _button("LANJUT CHECKOUT", "bulk:checkout", "success"),
+        _button("KEMBALI KE MENU SIN DISTRICT", "bulk:back", "danger"),
     ])
-    return InlineKeyboardMarkup(rows)
-
+    return build_single_column_keyboard(buttons)
 
 async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTML):
     message = query.message
