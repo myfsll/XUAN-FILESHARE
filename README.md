@@ -181,14 +181,16 @@ Welcome buttons:
 - **FILE SHARE** — explains how to upload media and create a reusable link; the original upload/deep-link handlers remain active.
 - **REPORT BUG/CS** — opens a categorized support report flow. Reports store user ID, username, name, category, text, timestamp, and delivery status in the existing SQLite database. Admin notifications are sent to configured \`ADMIN_IDS\`; \`/reports\` lists recent reports.
 
-The welcome message uses the existing \`welcome_text\` setting configured with \`/setwelcome\`. Use \`{first_name}\` in that text to insert the customer's first name. The original branch had no configured welcome-banner image handler, so the integration preserves the existing text setting and welcome flow without inventing an image dependency.
+The welcome message uses the existing `welcome_text` setting configured with `/setwelcome`. Use `{first_name}` in that text to insert the customer's first name. Welcome and store banners are stored as Telegram file IDs in SQLite and can be changed by admins without source edits.
 
 SIN DISTRICT customer menu:
-- **LIST VIP** — one-time product selection. A product can only be selected once per user's LIST VIP cart; repeated taps do not duplicate it. There are no quantity controls or clear-selection button in this mode.
+- **LIST VIP** — one-time product selection. The existing catalogue, products, prices, and single-selection behavior are preserved. Selecting a product opens a per-product sample preview and confirmation screen before the QRIS invoice is created. The confirmation is tied to the Telegram user, product ID, quoted price, and a 30-minute session; price and stock are revalidated in the same SQLite transaction that creates the order. There are no quantity controls or clear-selection button in this mode.
 - **BORONG VIP** — independent multi-selection cart. Tapping a product toggles it on/off; selected buttons use green styling, unselected buttons use blue styling, and only this mode has **KOSONGKAN PILIHAN**.
 - **RIWAYAT ORDER** — customer order history and tracker.
 - **HELP / CUSTOMER SERVICE** — contact support.
 - **KEMBALI KE WELCOME** — returns to the landing page.
+
+Menu layouts use up to two inline buttons per row (the original LIST VIP product catalogue remains one product per row). Welcome, SIN DISTRICT, LIST VIP, and BORONG VIP each have independent optional banners. When a banner is absent, the bot falls back to a text menu.
 
 Both cart modes are stored in SQLite per Telegram user and expire after seven days of inactivity. They are isolated by user and by mode. Checkout re-reads product active state, current price, and stock before reserving stock and creating a KiPay invoice.
 
@@ -199,8 +201,16 @@ Payment and fulfilment:
 - The webhook verifies the signed event, fetches the transaction from KiPay, checks the amount, and updates payment status idempotently.
 - A verified payment triggers a unique Telegram invite link for each purchased unit. Links are limited to one member and expire after \`DISTRICT_INVITE_TTL\` seconds (default 86400). The bot must be an administrator of each destination channel/group.
 - Failed invite creation is recorded, admin notifications are sent, and \`/district_retry <ORDER_REF>\` retries delivery without regenerating links already persisted for that order.
-- Finite stock is reserved at checkout and released on invoice failure, cancellation, or verified expiry.
+- Finite stock is reserved at checkout and released on invoice failure or verified expiry. A user cancellation is recorded as `cancellation_requested`; the invoice is not falsely marked void because this integration has no gateway void endpoint. The QRIS image is removed from the chat, and the store menu is shown again. A successful KiPay status wins over a concurrent cancellation request.
 - Voucher codes support fixed or percentage discounts.
+
+Admin banner commands:
+- `/setbanner welcome|district|listvip|bulkvip` — request and save a replacement menu photo.
+- `/bannerlist` — list configured banners and update metadata.
+- `/deletebanner <TYPE>` — remove a menu banner.
+- `/setproductbanner <PRODUCT_ID>` — save a sample photo for a database product.
+- `/deleteproductbanner <PRODUCT_ID>` — remove a product sample photo.
+- `/productbanners` — list configured product sample photos.
 
 Admin commands:
 - \`/district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI\`
