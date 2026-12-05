@@ -190,7 +190,7 @@ SIN DISTRICT customer menu:
 - **HELP / CUSTOMER SERVICE** — contact support.
 - **KEMBALI KE WELCOME** — returns to the landing page.
 
-Menu layouts use up to two inline buttons per row (the original LIST VIP product catalogue remains one product per row). Welcome, SIN DISTRICT, LIST VIP, and BORONG VIP each have independent optional banners. When a banner is absent, the bot falls back to a text menu.
+Menu layouts use up to two inline buttons per row (the original LIST VIP product catalogue remains one product per row). Welcome, SIN DISTRICT, LIST VIP, and BORONG VIP each have independent optional banners. When a banner is absent, the bot falls back to a text menu. Banner records are keyed by banner type and (for product samples) the database `PRODUCT_ID`; they include the Telegram `file_id`, admin ID, and update timestamp. The image itself remains hosted by Telegram and is not committed to Git. Banner replacement is an upsert after a valid photo is received, so a failed upload does not remove the previous image.
 
 Both cart modes are stored in SQLite per Telegram user and expire after seven days of inactivity. They are isolated by user and by mode. Checkout re-reads product active state, current price, and stock before reserving stock and creating a KiPay invoice.
 
