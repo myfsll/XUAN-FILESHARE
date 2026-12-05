@@ -165,7 +165,23 @@ class ProductManagementCommandGuardTests(unittest.IsolatedAsyncioTestCase):
         message.reply_text.assert_awaited_once()
 
 
-class ProductManagementCallbackFlowTests(ProductManagementDatabaseTests):
+class ProductManagementCallbackFlowTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.original_path = db.DB_PATH
+        db.DB_PATH = os.path.join(self.tmp.name, "callback.sqlite3")
+        db.init_db()
+        district.init_db()
+        products.init_db()
+        self.product_id = district.add_product(
+            "VIP CALLBACK", "Callback test", 10000, "-100123456789", -1
+        )
+
+    def tearDown(self):
+        db.DB_PATH = self.original_path
+        self.tmp.cleanup()
+
     def test_change_menu_back_callback_accepts_change_session(self):
         import asyncio
         from types import SimpleNamespace
