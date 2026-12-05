@@ -49,11 +49,23 @@ class AdminHelpCenterTests(unittest.TestCase):
             for command in handler.commands
         }
         self.assertIn("help", commands)
+        self.assertEqual(sum(1 for handlers in self.app.handlers.values()
+                             for handler in handlers
+                             if isinstance(handler, CommandHandler) and "help" in handler.commands), 1)
         callbacks = [
             handler for handlers in self.app.handlers.values()
             for handler in handlers if isinstance(handler, CallbackQueryHandler)
         ]
         self.assertTrue(any(h.pattern and h.pattern.match("admin_help:home") for h in callbacks))
+
+    def test_admin_help_callback_prefix_is_unique(self):
+        patterns = [
+            handler.pattern.pattern
+            for handlers in self.app.handlers.values()
+            for handler in handlers
+            if isinstance(handler, CallbackQueryHandler) and handler.pattern
+        ]
+        self.assertEqual(sum(1 for pattern in patterns if pattern == r"^admin_help:"), 1)
 
     def test_categories_only_include_registered_commands(self):
         categories = admin_help_center._available_categories(self.app)
