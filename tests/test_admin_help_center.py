@@ -75,6 +75,20 @@ class AdminHelpCenterTests(unittest.TestCase):
         self.assertNotIn("unused", categories)
         self.assertTrue(all(commands for _, commands in categories.values()))
 
+    def test_admin_help_rejects_group_chat(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123),
+            effective_message=message,
+            effective_chat=SimpleNamespace(type="supergroup"),
+        )
+        context = SimpleNamespace(application=self.app)
+        with patch("bot.ADMIN_IDS", {123}):
+            import asyncio
+            asyncio.run(admin_help_center.admin_help(update, context))
+        message.reply_text.assert_awaited_once()
+        self.assertIn("chat pribadi", message.reply_text.await_args.args[0])
+
     def test_home_keyboard_has_two_columns_and_final_main_button(self):
         rows = admin_help_center._home_keyboard(self.app).inline_keyboard
         self.assertTrue(all(len(row) <= 2 for row in rows))
