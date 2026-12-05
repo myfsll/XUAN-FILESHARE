@@ -48,7 +48,7 @@ def subscription_keyboard(results):
             channel = item
             joined = bool(channel.get("_joined", False))
         buttons.append(InlineKeyboardButton(
-            text=f"JOIN {channel['title'][:24]}",
+            text=f"JOIN {channel['title'][:15]}",
             url=channel["join_url"],
             style="success" if joined else "primary",
         ))

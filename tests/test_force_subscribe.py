@@ -74,6 +74,15 @@ class ForceSubscribeDynamicKeyboardTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([len(row) for row in channel_rows],
                                  [2] * (count // 2) + ([1] if count % 2 else []))
 
+    def test_long_channel_titles_are_truncated_for_compact_buttons(self):
+        long_channel = {
+            "chat_id": "-100999", "title": "A VERY LONG CHANNEL NAME THAT WOULD STRETCH THE KEYBOARD",
+            "join_url": "https://t.me/longchannel",
+        }
+        rows = subscription_keyboard([(long_channel, False), (long_channel, True)]).inline_keyboard
+        self.assertEqual([len(row) for row in rows], [2, 1])
+        self.assertTrue(all(len(button.text) <= 20 for button in rows[0]))
+
     def test_all_joined_channels_are_green(self):
         results = [(channel(i), True) for i in range(1, 5)]
         rows = subscription_keyboard(results).inline_keyboard
