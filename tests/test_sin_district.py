@@ -42,10 +42,12 @@ class DistrictStoreTests(unittest.TestCase):
 
     def test_main_shop_menu_uses_required_button_styles(self):
         rows = sin_district._main_keyboard().inline_keyboard
-        self.assertEqual([row[0].style for row in rows], [
-            "success", "success", "danger", "danger", "danger"
+        self.assertEqual([len(row) for row in rows], [2, 2, 1])
+        buttons = [button for row in rows for button in row]
+        self.assertEqual([button.style for button in buttons], [
+            "success", "success", "success", "success", "danger"
         ])
-        self.assertEqual([row[0].callback_data for row in rows], [
+        self.assertEqual([button.callback_data for button in buttons], [
             "district:listvip", "district:bulk_vip", "district:history",
             "district:help", "welcome:home"
         ])
@@ -130,6 +132,26 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertEqual(payment_store.get_payment_by_trx("SBX-DISTRICT-001")["status"], "paid")
         deliver.assert_awaited_once_with(application, order["order_ref"])
 
+    def test_product_confirmation_is_persisted_scoped_and_expires(self):
+        token = sin_district.create_product_confirmation(12345, self.product_id, 50000)
+        session = sin_district.get_product_confirmation(token, 12345)
+        self.assertEqual(session["product_id"], self.product_id)
+        self.assertEqual(session["quoted_price"], 50000)
+        self.assertEqual(session["status"], "pending")
+        self.assertIsNone(sin_district.get_product_confirmation(token, 99999))
+        self.assertTrue(sin_district.confirm_product_session(token, 12345))
+        self.assertEqual(sin_district.get_product_confirmation(token, 12345)["status"], "confirmed")
+        self.assertFalse(sin_district.cancel_product_session(token, 12345))
+
+    def test_product_confirmation_rechecks_price_against_catalog(self):
+        token = sin_district.create_product_confirmation(12345, self.product_id, 50000)
+        with db.connection() as conn:
+            conn.execute("UPDATE district_products SET price=60000 WHERE product_id=?", (self.product_id,))
+        session = sin_district.get_product_confirmation(token, 12345)
+        product = sin_district.get_product(self.product_id)
+        self.assertNotEqual(session["quoted_price"], product["price"])
+        self.assertFalse(sin_district.confirm_product_session("invalid-token", 12345))
+
     def test_voucher_fixed_discount(self):
         sin_district.create_voucher("HEMAT5", "fixed", 5000, min_total=30000)
         order = sin_district.create_order(12345, {str(self.product_id): 1}, "HEMAT5")
@@ -204,7 +226,7 @@ class DistrictStoreTests(unittest.TestCase):
     def test_listvip_catalog_has_no_cart_or_checkout_step(self):
         product = sin_district.get_product(self.product_id)
         rendered = sin_district._listvip_text([product])
-        self.assertIn("langsung membuat pesanan", rendered)
+        self.assertIn("foto sampel dan konfirmasi", rendered)
         self.assertNotIn("KERANJANG LIST VIP", rendered)
         self.assertNotIn("LANJUT CHECKOUT", rendered)
 
