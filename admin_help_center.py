@@ -145,13 +145,51 @@ def _category_keyboard():
     ])
 
 
+async def _replace_with_text(query, text, markup):
+    """Replace a media message when its caption cannot safely hold the help page."""
+    message = query.message
+    sent = await message.reply_text(
+        text, reply_markup=markup, parse_mode=ParseMode.HTML
+    )
+    try:
+        await message.delete()
+    except Exception:
+        # The replacement is already visible; failure to remove the old menu
+        # must not make navigation fail.
+        import logging
+        logging.getLogger(__name__).warning(
+            "Could not remove previous Help Center media message", exc_info=True
+        )
+    return sent
+
+
 async def _edit_or_send(query, text, markup):
     message = query.message
+    kwargs = {"reply_markup": markup, "parse_mode": ParseMode.HTML}
     if message.text is not None:
-        return await message.edit_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
-    if message.caption is not None or message.photo or message.video or message.document:
-        return await message.edit_caption(caption=text, reply_markup=markup, parse_mode=ParseMode.HTML)
-    return await message.reply_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+        try:
+            return await message.edit_text(text, **kwargs)
+        except Exception:
+            return await _replace_with_text(query, text, markup)
+
+    is_media = bool(
+        message.caption is not None or message.photo
+        or message.video or message.document
+    )
+    if is_media:
+        # Telegram captions have a 1024 UTF-16-code-unit limit. Longer help
+        # categories (notably DEVELOPER) must become a normal text message.
+        caption_units = len(text.encode("utf-16-le")) // 2
+        if caption_units <= 1000:
+            try:
+                return await message.edit_caption(
+                    caption=text, reply_markup=markup, parse_mode=ParseMode.HTML
+                )
+            except Exception:
+                pass
+        return await _replace_with_text(query, text, markup)
+
+    return await message.reply_text(text, **kwargs)
 
 
 async def admin_help(update, context):

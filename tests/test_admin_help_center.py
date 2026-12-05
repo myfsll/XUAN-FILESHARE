@@ -167,3 +167,20 @@ class AdminHelpCenterTests(unittest.TestCase):
         query.message.edit_caption.assert_awaited_once()
         query.message.edit_text.assert_not_awaited()
         self.assertIn("/setbanner", query.message.edit_caption.await_args.kwargs["caption"])
+
+    def test_long_help_page_replaces_photo_instead_of_exceeding_caption_limit(self):
+        message = SimpleNamespace(
+            chat_id=123, text=None, caption="banner caption", photo=[object()],
+            video=None, document=None,
+            edit_caption=AsyncMock(), reply_text=AsyncMock(return_value="sent"),
+            delete=AsyncMock(),
+        )
+        query = SimpleNamespace(message=message)
+        import asyncio
+        result = asyncio.run(admin_help_center._edit_or_send(
+            query, "x" * 1100, None
+        ))
+        self.assertEqual(result, "sent")
+        message.edit_caption.assert_not_awaited()
+        message.reply_text.assert_awaited_once()
+        message.delete.assert_awaited_once()
