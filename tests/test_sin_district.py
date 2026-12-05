@@ -291,5 +291,78 @@ class DistrictStoreTests(unittest.TestCase):
         # Clearing BORONG must not clear LIST VIP.
         self.assertEqual(sin_district.get_cart_items(2001, "listvip"), {str(self.product_id): 1})
 
+class DistrictCancellationCallbackTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        db.DB_PATH = os.path.join(self.tmp.name, "cancel.sqlite3")
+        db.init_db()
+        sin_district.init_db()
+        payment_store.init_payment_db()
+        self.product_id = sin_district.add_product(
+            "VIP CANCEL", "Cancellation test", 50000, "-100123456789", stock=3
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    async def _invoke_cancel(self, race_paid=False):
+        order = sin_district.create_order(12345, {str(self.product_id): 1})
+        order_ref = order["order_ref"]
+        sin_district.attach_payment(order_ref, {
+            "trx_id": "SBX-CANCEL-" + order_ref,
+            "amount": 50000, "status": "pending", "mode": "sandbox",
+        })
+        sin_district.set_order_messages(order_ref, 12345, 456, 789)
+
+        response = {
+            "trx_id": "SBX-CANCEL-" + order_ref,
+            "amount": 50000, "status": "pending",
+        }
+
+        async def gateway_status(*args, **kwargs):
+            if race_paid:
+                # Simulate a verified webhook winning while the cancellation
+                # callback is waiting for the gateway response.
+                sin_district.mark_paid(order_ref)
+            return response
+
+        gateway = SimpleNamespace(get_transaction=AsyncMock(side_effect=gateway_status))
+        bot = SimpleNamespace(delete_message=AsyncMock(), send_message=AsyncMock())
+        query = SimpleNamespace(
+            data=f"district:cancel:{order_ref}",
+            from_user=SimpleNamespace(id=12345),
+            message=SimpleNamespace(
+                chat_id=12345, message_id=456, photo=[object()],
+            ),
+            answer=AsyncMock(),
+        )
+        update = SimpleNamespace(callback_query=query, effective_user=query.from_user)
+        context = SimpleNamespace(
+            bot=bot, application=SimpleNamespace(bot=bot), user_data={},
+        )
+        import sin_banners
+        with patch.object(sin_district, "get_gateway", return_value=gateway), \\
+             patch.object(sin_banners, "send_page", new=AsyncMock()) as send_page, \\
+             patch.object(sin_district, "deliver_paid_order", new=AsyncMock()) as deliver:
+            await sin_district.callback(update, context)
+
+        query.answer.assert_awaited_once()
+        bot.delete_message.assert_any_await(chat_id=12345, message_id=456)
+        bot.delete_message.assert_any_await(chat_id=12345, message_id=789)
+        send_page.assert_awaited_once()
+        self.assertEqual(send_page.await_args.args[2], "district")
+        return sin_district.get_order(order_ref, 12345), deliver
+
+    async def test_cancel_removes_qris_and_returns_to_district_menu(self):
+        order, deliver = await self._invoke_cancel(race_paid=False)
+        self.assertEqual(order["status"], "cancellation_requested")
+        deliver.assert_not_awaited()
+
+    async def test_verified_payment_wins_during_cancel_callback_race(self):
+        order, deliver = await self._invoke_cancel(race_paid=True)
+        self.assertEqual(order["status"], "preparing")
+        deliver.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()
