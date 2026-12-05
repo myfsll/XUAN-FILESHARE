@@ -75,7 +75,9 @@ async def render_page(target, context, banner_type, text, reply_markup=None, edi
     """Render text/photo without trying to change a message's media type in-place."""
     query = getattr(target, "callback_query", None)
     message = query.message if query else getattr(target, "effective_message", None)
-    chat_id = message.chat_id if message else target.effective_chat.id
+    chat_id = getattr(message, "chat_id", None) if message else None
+    if chat_id is None:
+        chat_id = target.effective_chat.id
     file_id = get_banner(banner_type, product_id)
     if edit and query and message:
         if file_id and getattr(message, "photo", None):
