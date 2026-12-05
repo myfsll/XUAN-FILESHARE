@@ -30,12 +30,11 @@ def _button(text, callback_data, style=None):
 
 
 def welcome_keyboard():
-    return InlineKeyboardMarkup([
-        [
-            _button("[ SIN DISTRICT ]", "welcome:district", "success"),
-            _button("[ FILE SHARE ]", "welcome:fileshare", "success"),
-        ],
-        [_button("[ REPORT BUG/CS ]", "welcome:report", "success")],
+    from keyboard_layout import build_two_column_keyboard
+    return build_two_column_keyboard([
+        _button("[ SIN DISTRICT ]", "welcome:district", "success"),
+        _button("[ FILE SHARE ]", "welcome:fileshare", "success"),
+        _button("[ REPORT BUG/CS ]", "welcome:report", "success"),
     ])
 
 
