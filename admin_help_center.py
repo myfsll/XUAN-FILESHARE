@@ -160,7 +160,11 @@ async def admin_help(update, context):
         return
     # Never expose the admin command catalogue in a group or supergroup.
     # Otherwise a permitted admin could inadvertently reveal it to ordinary members.
-    if not update.effective_chat or update.effective_chat.type != "private":
+    effective_chat = getattr(update, "effective_chat", None)
+    chat_type = getattr(effective_chat, "type", None)
+    if chat_type is None:
+        chat_type = getattr(getattr(update.effective_message, "chat", None), "type", None)
+    if chat_type != "private":
         await update.effective_message.reply_text(
             "Demi keamanan, Help Center admin hanya dapat dibuka melalui chat pribadi bot."
         )
