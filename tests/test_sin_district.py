@@ -142,6 +142,9 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertTrue(sin_district.confirm_product_session(token, 12345))
         self.assertEqual(sin_district.get_product_confirmation(token, 12345)["status"], "confirmed")
         self.assertFalse(sin_district.cancel_product_session(token, 12345))
+        cancelled = sin_district.create_product_confirmation(12345, self.product_id, 50000)
+        self.assertTrue(sin_district.cancel_product_session(cancelled, 12345))
+        self.assertFalse(sin_district.confirm_product_session(cancelled, 12345))
 
     def test_product_confirmation_rechecks_price_against_catalog(self):
         token = sin_district.create_product_confirmation(12345, self.product_id, 50000)
