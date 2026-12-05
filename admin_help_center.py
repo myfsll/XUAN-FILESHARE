@@ -1,0 +1,210 @@
+"""Admin-only categorized Help Center for SIN DISTRICT / XUAN-FILESHARE."""
+import html
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.constants import ParseMode
+from telegram.ext import CallbackQueryHandler, CommandHandler
+
+PREFIX = "admin_help:"
+
+# Only commands found in the live CommandHandler registry are displayed.
+CATEGORIES = {
+    "product": ("HELP PRODUCT", {
+        "district_addproduct": ("/district_addproduct <HARGA> | <CHAT_ID> | <NAMA> | <DESKRIPSI>", "Menambahkan produk dan memverifikasi akses bot ke tujuan."),
+        "district_products": ("/district_products", "Menampilkan produk, harga, stok, dan status aktif."),
+        "district_stock": ("/district_stock <PRODUCT_ID> <STOK|-1>", "Mengubah stok; -1 berarti unlimited."),
+    }),
+    "banner": ("HELP BANNER", {
+        "setbanner": ("/setbanner <welcome|district|listvip|bulkvip>", "Meminta foto baru untuk banner menu."),
+        "bannerlist": ("/bannerlist", "Menampilkan banner menu dan foto produk yang tersimpan."),
+        "deletebanner": ("/deletebanner <welcome|district|listvip|bulkvip>", "Menghapus banner menu."),
+        "setproductbanner": ("/setproductbanner <PRODUCT_ID>", "Mengatur foto sampel berdasarkan ID produk."),
+        "deleteproductbanner": ("/deleteproductbanner <PRODUCT_ID>", "Menghapus foto sampel produk."),
+        "productbanners": ("/productbanners", "Menampilkan daftar foto sampel produk."),
+    }),
+    "order": ("HELP ORDER", {
+        "district_orders": ("/district_orders", "Menampilkan pesanan terbaru."),
+        "district_order": ("/district_order <ORDER_REF>", "Melihat detail dan progres pesanan."),
+        "district_retry": ("/district_retry <ORDER_REF>", "Mencoba ulang pengiriman akses yang gagal."),
+        "district_testimonial": ("/district_testimonial <ORDER_REF>", "Membuat format testimoni dari pesanan."),
+    }),
+    "payment": ("HELP PAYMENT", {
+        "kipaytest": ("/kipaytest <AMOUNT>", "Membuat QRIS sandbox untuk tes admin; tidak mengirim produk."),
+        "kipaystatus": ("/kipaystatus <TRX_ID>", "Memeriksa status transaksi dan menyinkronkan status lokal."),
+        "kipaysimulate": ("/kipaysimulate <TRX_ID>", "Simulasi pembayaran saat KIPAY_MODE=sandbox."),
+    }),
+    "channel": ("HELP CHANNEL", {
+        "addchannel": ("/addchannel <CHAT_ID>", "Menambahkan channel wajib Force Subscribe."),
+        "delchannel": ("/delchannel <CHAT_ID>", "Menghapus channel wajib."),
+        "channels": ("/channels", "Melihat daftar channel wajib."),
+        "testchannels": ("/testchannels", "Memeriksa akses bot dan status admin channel."),
+    }),
+    "testimoni": ("HELP TESTIMONI", {
+        "settestichannel": ("/settestichannel <CHANNEL_ID>", "Mengatur channel publikasi testimoni."),
+        "testichannel": ("/testichannel", "Memeriksa konfigurasi dan izin publikasi."),
+        "testimoni": ("/testimoni", "Mengirim contoh testimoni ke channel."),
+        "deltestichannel": ("/deltestichannel", "Menghapus konfigurasi channel setelah konfirmasi."),
+        "retrytestimoni": ("/retrytestimoni <ORDER_ID>", "Retry publikasi testimoni untuk pembayaran PAID terverifikasi."),
+    }),
+    "system": ("HELP SYSTEM", {
+        "botinfo": ("/botinfo", "Menampilkan informasi bot dan runtime yang aman."),
+        "stats": ("/stats", "Menampilkan statistik penggunaan."),
+        "uptime": ("/uptime", "Menampilkan durasi proses bot aktif."),
+        "ping": ("/ping", "Memeriksa respons bot."),
+        "system": ("/system", "Menampilkan CPU/RAM jika psutil tersedia."),
+        "activity": ("/activity", "Menampilkan ringkasan aktivitas."),
+        "logs": ("/logs", "Menampilkan informasi log hosting."),
+        "setwelcome": ("/setwelcome <TEXT>", "Mengubah teks sambutan."),
+        "getwelcome": ("/getwelcome", "Melihat teks sambutan aktif."),
+        "setmaintenance": ("/setmaintenance <ON|OFF>", "Mengatur mode maintenance."),
+        "setlogchannel": ("/setlogchannel <CHAT_ID>", "Menyimpan ID channel log; forwarding otomatis belum aktif."),
+    }),
+    "database": ("HELP DATABASE", {
+        "backup": ("/backup", "Membuat dan mengirim backup SQLite."),
+        "dbstats": ("/dbstats", "Menampilkan statistik database."),
+        "dbcheck": ("/dbcheck", "Menjalankan SQLite integrity_check."),
+        "health": ("/health", "Memeriksa kesehatan proses dan integritas database."),
+    }),
+    "security": ("HELP SECURITY", {
+        "users": ("/users [PAGE]", "Menampilkan daftar pengguna."),
+        "userinfo": ("/userinfo <USER_ID>", "Melihat informasi pengguna."),
+        "ban": ("/ban <USER_ID>", "Memblokir pengguna."),
+        "unban": ("/unban <USER_ID>", "Membuka blokir pengguna."),
+        "banned": ("/banned [PAGE]", "Menampilkan daftar pengguna diblokir."),
+        "userstats": ("/userstats", "Menampilkan statistik pengguna."),
+        "setprotection": ("/setprotection <ON|OFF>", "Mengatur proteksi konten untuk pengiriman berikutnya."),
+        "protection": ("/protection", "Melihat status proteksi konten."),
+    }),
+    "developer": ("HELP DEVELOPER", {
+        "files": ("/files [PAGE]", "Menampilkan indeks file."),
+        "fileinfo": ("/fileinfo <FILE_ID>", "Melihat metadata file."),
+        "searchfile": ("/searchfile <QUERY>", "Mencari file."),
+        "deletefile": ("/deletefile <FILE_ID>", "Menghapus indeks file dengan konfirmasi."),
+        "storage": ("/storage", "Menampilkan ringkasan metadata storage."),
+        "cleanup": ("/cleanup", "Membersihkan session batch kedaluwarsa."),
+        "createbatch": ("/createbatch", "Memulai sesi upload multi-file."),
+        "batches": ("/batches [PAGE]", "Menampilkan daftar batch."),
+        "batchinfo": ("/batchinfo <BATCH_ID>", "Melihat detail batch."),
+        "deletebatch": ("/deletebatch <BATCH_ID>", "Menonaktifkan batch dengan konfirmasi."),
+        "searchbatch": ("/searchbatch <QUERY>", "Mencari batch."),
+        "batch_stats": ("/batch_stats", "Menampilkan statistik batch."),
+        "setbatchlimit": ("/setbatchlimit <NUMBER>", "Mengatur batas file per batch."),
+        "broadcast": ("/broadcast <TEXT>", "Menyiapkan broadcast teks dengan konfirmasi."),
+        "broadcaststats": ("/broadcaststats", "Menampilkan hasil broadcast terakhir."),
+        "cancelbroadcast": ("/cancelbroadcast", "Membatalkan broadcast berjalan."),
+        "reports": ("/reports", "Menampilkan laporan bug/CS terbaru."),
+    }),
+}
+
+
+def _admin(update):
+    import bot
+    return bool(update.effective_user and update.effective_user.id in bot.ADMIN_IDS)
+
+
+def _registered_commands(application):
+    registered = set()
+    for handlers in application.handlers.values():
+        for handler in handlers:
+            commands = getattr(handler, "commands", None)
+            if commands:
+                registered.update(str(command).lower() for command in commands)
+    return registered
+
+
+def _available_categories(application):
+    registered = _registered_commands(application)
+    available = {}
+    for key, (title, commands) in CATEGORIES.items():
+        entries = [(name, spec) for name, spec in commands.items() if name in registered]
+        if entries:
+            available[key] = (title, entries)
+    return available
+
+
+def _button(label, action):
+    return InlineKeyboardButton(label, callback_data=PREFIX + action)
+
+
+def _home_keyboard(application):
+    from keyboard_layout import build_two_column_keyboard, build_single_column_keyboard
+    buttons = [_button(title, "category:" + key)
+               for key, (title, _) in _available_categories(application).items()]
+    rows = list(build_two_column_keyboard(buttons).inline_keyboard)
+    rows.extend(build_single_column_keyboard([
+        _button("KEMBALI KE MENU UTAMA", "main")
+    ]).inline_keyboard)
+    return InlineKeyboardMarkup(rows)
+
+
+def _category_keyboard():
+    from keyboard_layout import build_single_column_keyboard
+    return build_single_column_keyboard([
+        _button("KEMBALI KE HELP CENTER", "home"),
+        _button("KEMBALI KE MENU UTAMA", "main"),
+    ])
+
+
+async def _edit_or_send(query, text, markup):
+    message = query.message
+    if message.text is not None:
+        return await message.edit_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+    if message.caption is not None or message.photo or message.video or message.document:
+        return await message.edit_caption(caption=text, reply_markup=markup, parse_mode=ParseMode.HTML)
+    return await message.reply_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+
+
+async def admin_help(update, context):
+    if not _admin(update):
+        await update.effective_message.reply_text("⛔ Command /help dan Help Center hanya tersedia untuk admin.")
+        return
+    if not _available_categories(context.application):
+        await update.effective_message.reply_text("Help Center belum memiliki command admin yang terdaftar.")
+        return
+    text = "<b>SIN DISTRICT — ADMIN HELP CENTER</b>\n\nPilih kategori untuk melihat daftar perintah dan panduan penggunaannya."
+    await update.effective_message.reply_text(
+        text, reply_markup=_home_keyboard(context.application), parse_mode=ParseMode.HTML
+    )
+
+
+async def help_callback(update, context):
+    query = update.callback_query
+    if not query or not query.data or not query.data.startswith(PREFIX):
+        return
+    if not _admin(update):
+        await query.answer("Akses ditolak. Help Center hanya untuk admin.", show_alert=True)
+        return
+    if not query.message:
+        await query.answer("Pesan Help Center tidak tersedia.", show_alert=True)
+        return
+    if query.message.chat_id != query.from_user.id:
+        await query.answer("Help Center hanya dapat digunakan di chat pribadi admin.", show_alert=True)
+        return
+
+    payload = query.data[len(PREFIX):]
+    categories = _available_categories(context.application)
+    await query.answer()
+    if payload == "home":
+        text = "<b>SIN DISTRICT — ADMIN HELP CENTER</b>\n\nPilih kategori untuk melihat daftar perintah dan panduan penggunaannya."
+        await _edit_or_send(query, text, _home_keyboard(context.application))
+    elif payload == "main":
+        import sin_district
+        await sin_district.show_shop_menu(update, context, edit=True)
+    elif payload.startswith("category:"):
+        key = payload.split(":", 1)[1]
+        category = categories.get(key)
+        if not category:
+            await _edit_or_send(query, "Kategori tidak tersedia atau tidak memiliki command aktif.", _home_keyboard(context.application))
+            return
+        title, commands = category
+        lines = [f"<b>{html.escape(title)}</b>", ""]
+        for _, (usage, description) in commands:
+            lines.extend([f"<code>{html.escape(usage)}</code> — {html.escape(description)}", ""])
+        await _edit_or_send(query, "\n".join(lines).rstrip(), _category_keyboard())
+    else:
+        await _edit_or_send(query, "Tombol Help Center tidak valid atau sudah kedaluwarsa.", _home_keyboard(context.application))
+
+
+def register(application):
+    application.add_handler(CommandHandler("help", admin_help))
+    application.add_handler(CallbackQueryHandler(help_callback, pattern=r"^admin_help:"))
