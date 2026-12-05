@@ -179,7 +179,10 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             app.add_handler(CommandHandler(name, lambda *_: None))
         admin_help_center.register(app)
         message = SimpleNamespace(reply_text=AsyncMock())
-        update = SimpleNamespace(effective_user=SimpleNamespace(id=123), effective_message=message)
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123), effective_message=message,
+            effective_chat=SimpleNamespace(type="private"),
+        )
         context = SimpleNamespace(application=app)
         with patch.object(appbot, "ADMIN_IDS", {123}):
             await admin_help_center.admin_help(update, context)
