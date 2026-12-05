@@ -247,3 +247,14 @@ Products are not preloaded with invented inventory. An administrator must add th
   stale deliveries can be reopened for manual retry.
 - Sandbox transactions are rejected when `KIPAY_MODE=production`, and production
   mode rejects sandbox transaction identifiers.
+
+### Admin Help Center and keyboard layouts
+
+- Admin-only `/help` opens the categorized **SIN DISTRICT — ADMIN HELP CENTER**.
+- Help categories are generated from the command handlers registered by the running application. Commands that are not registered are omitted, and empty categories are hidden.
+- Every Help Center callback re-checks the caller against `ADMIN_IDS`; callback data uses the `admin_help:` namespace. The Help Center does not display credentials or secret values.
+- Category pages provide command usage and descriptions, with navigation back to the Help Center or the SIN DISTRICT menu.
+- Shared keyboard helpers in `keyboard_layout.py` arrange two-column and single-column rows. Telegram still determines button width from each label and the client viewport.
+- Welcome, SIN DISTRICT, LIST VIP, checkout, Force Subscribe, support-report, and Help Center layouts use the shared builders. BORONG VIP uses one button per row; multi-select, selected/unselected styles, clear, checkout, and back actions remain intact.
+- If a configured menu banner cannot be sent, the menu falls back to a text message. The Help Center itself does not depend on banner configuration.
+
