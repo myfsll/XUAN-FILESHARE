@@ -8,6 +8,7 @@ import logging
 import os
 import secrets
 import time
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
