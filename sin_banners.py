@@ -87,35 +87,53 @@ async def render_page(target, context, banner_type, text, reply_markup=None, edi
                     reply_markup=reply_markup,
                 )
             except TelegramError:
-                logger.info("Could not replace existing banner media; sending replacement", exc_info=True)
+                logger.info("Could not replace existing banner media; trying a replacement", exc_info=True)
         elif not file_id:
-            if message.text is not None:
-                return await message.edit_text(
-                    text, reply_markup=reply_markup, parse_mode="HTML"
-                )
-            if message.caption is not None or message.photo:
-                return await message.edit_caption(
-                    caption=text, reply_markup=reply_markup, parse_mode="HTML"
-                )
+            try:
+                if message.text is not None:
+                    return await message.edit_text(
+                        text, reply_markup=reply_markup, parse_mode="HTML"
+                    )
+                if message.caption is not None or message.photo:
+                    return await message.edit_caption(
+                        caption=text, reply_markup=reply_markup, parse_mode="HTML"
+                    )
+            except TelegramError:
+                logger.info("Could not edit previous menu message; sending a text fallback", exc_info=True)
         if file_id:
-            sent = await context.bot.send_photo(
-                chat_id=chat_id, photo=file_id, caption=text,
-                reply_markup=reply_markup, parse_mode="HTML",
+            try:
+                sent = await context.bot.send_photo(
+                    chat_id=chat_id, photo=file_id, caption=text,
+                    reply_markup=reply_markup, parse_mode="HTML",
+                )
+                try:
+                    await message.delete()
+                except TelegramError:
+                    logger.info("Could not remove previous menu message %s", message.message_id)
+                return sent
+            except TelegramError:
+                logger.exception("Banner photo send failed for %s; falling back to text", banner_type)
+        try:
+            sent = await context.bot.send_message(
+                chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode="HTML"
             )
             try:
                 await message.delete()
             except TelegramError:
                 logger.info("Could not remove previous menu message %s", message.message_id)
             return sent
-        return await context.bot.send_message(
-            chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode="HTML"
-        )
+        except TelegramError:
+            logger.exception("Text fallback failed for menu %s", banner_type)
+            raise
 
     if file_id:
-        return await context.bot.send_photo(
-            chat_id=chat_id, photo=file_id, caption=text,
-            reply_markup=reply_markup, parse_mode="HTML",
-        )
+        try:
+            return await context.bot.send_photo(
+                chat_id=chat_id, photo=file_id, caption=text,
+                reply_markup=reply_markup, parse_mode="HTML",
+            )
+        except TelegramError:
+            logger.exception("Banner photo send failed for %s; falling back to text", banner_type)
     if message:
         return await message.reply_text(text, reply_markup=reply_markup, parse_mode="HTML")
     return await context.bot.send_message(
