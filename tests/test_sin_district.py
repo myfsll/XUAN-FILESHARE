@@ -42,7 +42,9 @@ class DistrictStoreTests(unittest.TestCase):
 
     def test_main_shop_menu_uses_required_button_styles(self):
         rows = sin_district._main_keyboard().inline_keyboard
-        self.assertEqual([len(row) for row in rows], [2, 2, 1])
+        # The long HELP / CUSTOMER SERVICE label is isolated to keep the
+        # inline keyboard visually compact on narrow Telegram clients.
+        self.assertEqual([len(row) for row in rows], [2, 1, 1, 1])
         buttons = [button for row in rows for button in row]
         self.assertEqual([button.style for button in buttons], [
             "success", "success", "success", "success", "danger"
@@ -51,6 +53,9 @@ class DistrictStoreTests(unittest.TestCase):
             "district:listvip", "district:bulk_vip", "district:history",
             "district:help", "welcome:home"
         ])
+        self.assertEqual(rows[1][0].text, "RIWAYAT ORDER")
+        self.assertEqual(rows[2][0].text, "HELP / CUSTOMER SERVICE")
+        self.assertEqual(rows[3][0].text, "KEMBALI KE WELCOME")
 
     def test_bulk_vip_keyboard_is_single_column_and_preserves_multiselect_actions(self):
         products = [
