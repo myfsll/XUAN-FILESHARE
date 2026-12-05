@@ -7,6 +7,7 @@ import html
 import json
 import logging
 import secrets
+import time
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
@@ -55,11 +56,19 @@ def _private_update(update):
 
 
 async def _guard_admin_private(update):
-    if not await _guard_admin_private(update):
+    """Fail closed unless the caller is an authorized admin in a private chat."""
+    if not _admin(update):
+        message = getattr(update, "effective_message", None)
+        if message:
+            await message.reply_text("⛔ Pengelolaan produk hanya tersedia untuk admin.")
+        logger.warning("Product-management command denied for user %s", getattr(getattr(update, "effective_user", None), "id", None))
         return False
     if not _private_update(update):
-        await update.effective_message.reply_text("Demi keamanan, pengelolaan produk hanya dapat digunakan melalui chat pribadi bot.")
+        message = getattr(update, "effective_message", None)
+        if message:
+            await message.reply_text("Demi keamanan, pengelolaan produk hanya dapat digunakan melalui chat pribadi bot.")
         return False
+    logger.info("Product-management admin %s authorized", update.effective_user.id)
     return True
 
 
@@ -85,6 +94,7 @@ def _session(context, product_id=None, action=None):
         "token": token,
         "product_id": int(product_id) if product_id is not None else None,
         "action": action,
+        "created_at": time.time(),
     }
     return token
 
@@ -92,6 +102,12 @@ def _session(context, product_id=None, action=None):
 def _valid_session(context, token, product_id=None, action=None):
     session = context.user_data.get(SESSION_KEY) or {}
     if not token or not secrets.compare_digest(str(session.get("token", "")), str(token)):
+        return None
+    created_at = session.get("created_at")
+    if not isinstance(created_at, (int, float)) or time.time() - created_at > 900:
+        context.user_data.pop(SESSION_KEY, None)
+        context.user_data.pop(PENDING_KEY, None)
+        context.user_data.pop("product_admin_change_preview", None)
         return None
     if product_id is not None:
         try:
@@ -508,7 +524,7 @@ async def product_callback(update, context):
         return
 
     if action == "view":
-        if len(payload) != 4 or not _valid_session(context, payload[2], action="list"):
+        if len(payload) != 4 or not _valid_session(context, payload[2], action=("list", "change")):
             await query.edit_message_text("Sesi detail produk tidak valid atau kedaluwarsa.")
             return
         try:
