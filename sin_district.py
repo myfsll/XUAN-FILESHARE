@@ -275,7 +275,7 @@ def _voucher_discount(conn, code, subtotal):
     return min(subtotal, discount), v
 
 
-def create_order(user_id, cart, voucher_code=None, idempotency_key=None):
+def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expected_prices=None):
     if not cart:
         raise ValueError("Keranjang masih kosong.")
     with db.connection() as conn:
@@ -298,6 +298,10 @@ def create_order(user_id, cart, voucher_code=None, idempotency_key=None):
             if not product:
                 raise ValueError(f"Produk #{raw_id} tidak tersedia.")
             product = dict(product)
+            if expected_prices is not None:
+                expected = expected_prices.get(str(raw_id))
+                if expected is None or int(expected) != int(product["price"]):
+                    raise ValueError(f"Harga produk #{raw_id} berubah. Silakan konfirmasi ulang.")
             qty = int(raw_qty)
             if qty < 1 or qty > 20:
                 raise ValueError("Jumlah produk harus 1–20.")
@@ -851,7 +855,10 @@ async def _checkout_listvip(query, context, product_id, session_token):
     order = None
     invoice = None
     try:
-        order = create_order(user_id, {str(product_id): 1}, idempotency_key=key)
+        order = create_order(
+            user_id, {str(product_id): 1}, idempotency_key=key,
+            expected_prices={str(product_id): int(session["quoted_price"])},
+        )
         if order.get("reused"):
             existing = get_order(order["order_ref"], user_id)
             payment = payment_store.get_payment_by_ref(order["order_ref"])
