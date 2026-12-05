@@ -227,5 +227,136 @@ class ProductManagementSessionExpiryTests(unittest.TestCase):
         self.assertNotIn(products.SESSION_KEY, context.user_data)
 
 
+
+class ProductManagementTelegramWorkflowTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.original_path = db.DB_PATH
+        db.DB_PATH = os.path.join(self.tmp.name, "telegram-workflow.sqlite3")
+        db.init_db()
+        district.init_db()
+        products.init_db()
+        self.product_id = district.add_product(
+            "VIP WORKFLOW", "Original description", 10000, "-100123456789", -1
+        )
+
+    def tearDown(self):
+        db.DB_PATH = self.original_path
+        self.tmp.cleanup()
+
+    def _message_update(self, user_id, message):
+        from types import SimpleNamespace
+        user = SimpleNamespace(id=user_id)
+        chat = SimpleNamespace(type="private")
+        return SimpleNamespace(
+            effective_user=user, effective_chat=chat, effective_message=message,
+        )
+
+    def _callback_update(self, user_id, callback_data):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        user = SimpleNamespace(id=user_id)
+        query_message = SimpleNamespace(chat_id=user_id)
+        query = SimpleNamespace(
+            data=callback_data, from_user=user, message=query_message,
+            answer=AsyncMock(), edit_message_text=AsyncMock(),
+        )
+        return SimpleNamespace(
+            callback_query=query, effective_user=user,
+            effective_chat=SimpleNamespace(type="private"),
+            effective_message=query_message,
+        ), query
+
+    async def test_delete_command_confirmation_archives_product_and_preserves_order(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import bot
+
+        order = district.create_order(9001, {str(self.product_id): 1})
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = self._message_update(9001, message)
+        context = SimpleNamespace(args=[str(self.product_id)], user_data={})
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            await products.deleteproduct_command(update, context)
+        markup = message.reply_text.await_args.kwargs["reply_markup"]
+        confirm = markup.inline_keyboard[0][0].callback_data
+        callback_update, query = self._callback_update(9001, confirm)
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            await products.product_callback(callback_update, context)
+
+        self.assertEqual(district.get_product(self.product_id)["active"], 0)
+        self.assertEqual(district.list_products(active_only=True), [])
+        historical = district.get_order(order["order_ref"])
+        self.assertEqual(historical["items"][0]["product_name"], "VIP WORKFLOW")
+        self.assertEqual(historical["items"][0]["unit_price"], 10000)
+        query.answer.assert_awaited_once()
+        query.edit_message_text.assert_awaited_once()
+
+    async def test_change_price_command_input_confirmation_and_persistence(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import bot
+
+        order = district.create_order(9001, {str(self.product_id): 1})
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = self._message_update(9001, message)
+        context = SimpleNamespace(args=[str(self.product_id)], user_data={})
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            await products.changeproduct_command(update, context)
+
+        menu = message.reply_text.await_args.kwargs["reply_markup"]
+        price_button = next(
+            button for row in menu.inline_keyboard for button in row
+            if button.text == "CHANGE PRICE"
+        )
+        callback_update, query = self._callback_update(9001, price_button.callback_data)
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            await products.product_callback(callback_update, context)
+
+        input_message = SimpleNamespace(text="25000", reply_text=AsyncMock())
+        input_update = self._message_update(9001, input_message)
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            await products.receive_product_field(input_update, context)
+
+        confirmation = input_message.reply_text.await_args.kwargs["reply_markup"]
+        apply_data = confirmation.inline_keyboard[0][0].callback_data
+        apply_update, apply_query = self._callback_update(9001, apply_data)
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            await products.product_callback(apply_update, context)
+
+        self.assertEqual(district.get_product(self.product_id)["price"], 25000)
+        historical = district.get_order(order["order_ref"])
+        self.assertEqual(historical["items"][0]["unit_price"], 10000)
+        self.assertEqual(historical["total"], 10000)
+        apply_query.edit_message_text.assert_awaited_once()
+
+        # A new database connection reads the committed value.
+        self.assertEqual(district.get_product(self.product_id)["price"], 25000)
+
+    async def test_productid_list_and_detail_commands_read_database(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import bot
+
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = self._message_update(9001, message)
+        context = SimpleNamespace(args=[], user_data={})
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            await products.productid_command(update, context)
+        listing = message.reply_text.await_args.args[0]
+        self.assertIn("PRODUCT DATABASE", listing)
+        self.assertIn(str(self.product_id), listing)
+
+        detail_message = SimpleNamespace(reply_text=AsyncMock())
+        detail_update = self._message_update(9001, detail_message)
+        detail_context = SimpleNamespace(args=[str(self.product_id)], user_data={})
+        with patch.object(bot, "ADMIN_IDS", {9001}):
+            await products.productid_command(detail_update, detail_context)
+        detail = detail_message.reply_text.await_args.args[0]
+        self.assertIn("VIP WORKFLOW", detail)
+        self.assertIn("Original description", detail)
+        self.assertIn("ACTIVE", detail)
+
+
 if __name__ == "__main__":
     unittest.main()
