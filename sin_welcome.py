@@ -43,15 +43,20 @@ def _back_welcome():
 
 
 def _report_keyboard():
-    return InlineKeyboardMarkup([
-        [_button("Bug pada bot", "report:category:bot", "primary"),
-         _button("File Share / pembuatan link", "report:category:upload", "primary")],
-        [_button("Akses atau download file", "report:category:access", "primary"),
-         _button("Pemilihan produk VIP", "report:category:product", "primary")],
-        [_button("Checkout / pembayaran", "report:category:checkout", "primary"),
-         _button("Pertanyaan lainnya", "report:category:other", "primary")],
-        [_button("KEMBALI KE WELCOME", "welcome:home", "danger")],
-    ])
+    from keyboard_layout import build_two_column_keyboard, build_single_column_keyboard
+    buttons = [
+        _button("Bug pada bot", "report:category:bot", "primary"),
+        _button("File Share / pembuatan link", "report:category:upload", "primary"),
+        _button("Akses atau download file", "report:category:access", "primary"),
+        _button("Pemilihan produk VIP", "report:category:product", "primary"),
+        _button("Checkout / pembayaran", "report:category:checkout", "primary"),
+        _button("Pertanyaan lainnya", "report:category:other", "primary"),
+    ]
+    rows = list(build_two_column_keyboard(buttons).inline_keyboard)
+    rows.extend(build_single_column_keyboard([
+        _button("KEMBALI KE WELCOME", "welcome:home", "danger")
+    ]).inline_keyboard)
+    return InlineKeyboardMarkup(rows)
 
 
 async def _edit_or_send(query, text, markup=None):
