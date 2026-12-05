@@ -39,31 +39,28 @@ async def check_all_subscriptions(bot, user_id, channels):
 
 def subscription_keyboard(results):
     """Build a per-user keyboard with two channel buttons per row."""
-    rows = []
-    channel_row = []
+    from keyboard_layout import build_two_column_keyboard, build_single_column_keyboard
+    buttons = []
     for item in results:
         if isinstance(item, tuple):
             channel, joined = item
         else:
             channel = item
             joined = bool(channel.get("_joined", False))
-        channel_row.append(InlineKeyboardButton(
+        buttons.append(InlineKeyboardButton(
             text=f"JOIN {channel['title'][:40]}",
             url=channel["join_url"],
             style="success" if joined else "primary",
         ))
-        if len(channel_row) == 2:
-            rows.append(channel_row)
-            channel_row = []
-    if channel_row:
-        rows.append(channel_row)
-    rows.append([InlineKeyboardButton(
-        text="CHECK SUBSCRIPTION",
-        callback_data="sin_check_subscription",
-        style="success",
-    )])
+    rows = list(build_two_column_keyboard(buttons).inline_keyboard)
+    rows.extend(build_single_column_keyboard([
+        InlineKeyboardButton(
+            text="CHECK SUBSCRIPTION",
+            callback_data="sin_check_subscription",
+            style="success",
+        )
+    ]).inline_keyboard)
     return InlineKeyboardMarkup(rows)
-
 
 def subscription_message(results):
     missing = [channel for channel, joined in results if not joined]
