@@ -201,7 +201,7 @@ Payment and fulfilment:
 - The webhook verifies the signed event, fetches the transaction from KiPay, checks the amount, and updates payment status idempotently.
 - A verified payment triggers a unique Telegram invite link for each purchased unit. Links are limited to one member and expire after \`DISTRICT_INVITE_TTL\` seconds (default 86400). The bot must be an administrator of each destination channel/group.
 - Failed invite creation is recorded, admin notifications are sent, and \`/district_retry <ORDER_REF>\` retries delivery without regenerating links already persisted for that order.
-- Finite stock is reserved at checkout and released on invoice failure or verified expiry. A user cancellation is recorded as `cancellation_requested`; the invoice is not falsely marked void because this integration has no gateway void endpoint. The QRIS image is removed from the chat, and the store menu is shown again. A successful KiPay status wins over a concurrent cancellation request.
+- Finite stock is reserved at checkout and released on invoice failure or verified expiry. A user cancellation is recorded as `cancellation_requested`; the invoice is not falsely marked void because this integration has no gateway void endpoint. The QRIS image is removed from the chat, and the store menu is shown again. A successful KiPay status wins over a concurrent cancellation request. Regression coverage exercises both pending-invoice cancellation navigation and a paid-webhook race during cancellation.
 - Voucher codes support fixed or percentage discounts.
 
 Admin banner commands:
