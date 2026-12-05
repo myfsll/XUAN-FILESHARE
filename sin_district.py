@@ -122,14 +122,18 @@ def get_product_confirmation(token, user_id):
 
 def confirm_product_session(token, user_id):
     with db.connection() as conn:
-        row = conn.execute("SELECT status FROM district_product_confirmations WHERE token=? AND user_id=?", (str(token), int(user_id))).fetchone()
-        if not row or row["status"] not in {"pending", "confirmed"}:
-            return False
-        if row["status"] == "pending":
-            conn.execute("""UPDATE district_product_confirmations SET status='confirmed',updated_at=CURRENT_TIMESTAMP
-                            WHERE token=? AND user_id=? AND status='pending'""", (str(token), int(user_id)))
-        return True
-
+        changed = conn.execute(
+            """UPDATE district_product_confirmations SET status='confirmed',updated_at=CURRENT_TIMESTAMP
+               WHERE token=? AND user_id=? AND status='pending'""",
+            (str(token), int(user_id)),
+        ).rowcount
+        if changed:
+            return True
+        row = conn.execute(
+            "SELECT status FROM district_product_confirmations WHERE token=? AND user_id=?",
+            (str(token), int(user_id)),
+        ).fetchone()
+        return bool(row and row["status"] == "confirmed")
 
 def cancel_product_session(token, user_id):
     with db.connection() as conn:
