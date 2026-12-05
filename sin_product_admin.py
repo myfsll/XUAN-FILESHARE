@@ -438,6 +438,14 @@ async def receive_product_field(update, context):
         return
     if not _private_update(update):
         return
+    if not _valid_session(
+        context, pending.get("token"), pending.get("product_id"), "change"
+    ):
+        context.user_data.pop(PENDING_KEY, None)
+        await update.effective_message.reply_text(
+            "Sesi perubahan produk sudah kedaluwarsa. Jalankan /changeproduct kembali."
+        )
+        return
     message = update.effective_message
     value = (message.text or "").strip()
     field = pending["field"]
@@ -649,6 +657,12 @@ async def product_callback(update, context):
                 logger.exception("Could not record failed product deletion")
             await query.edit_message_text(str(exc))
             return
+        except Exception:
+            logger.exception("Database failure while soft-deleting product %s", pid)
+            await query.edit_message_text(
+                "Gagal mengarsipkan produk karena kesalahan database. Data sebelumnya dipertahankan; periksa log server."
+            )
+            return
         context.user_data.pop(SESSION_KEY, None)
         context.user_data.pop(PENDING_KEY, None)
         await query.edit_message_text(
@@ -676,6 +690,12 @@ async def product_callback(update, context):
             except Exception:
                 logger.exception("Could not record failed product update")
             await query.edit_message_text(str(exc))
+            return
+        except Exception:
+            logger.exception("Database failure while updating product %s field %s", pid, field)
+            await query.edit_message_text(
+                "Gagal menyimpan perubahan karena kesalahan database. Data sebelumnya dipertahankan; periksa log server."
+            )
             return
         context.user_data.pop("product_admin_change_preview", None)
         context.user_data.pop(SESSION_KEY, None)
