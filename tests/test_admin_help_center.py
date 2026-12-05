@@ -118,3 +118,38 @@ class AdminHelpCenterTests(unittest.TestCase):
             asyncio.run(admin_help_center.help_callback(update, context))
         query.answer.assert_awaited_once()
         self.assertTrue(query.answer.await_args.kwargs.get("show_alert"))
+
+
+    def test_admin_help_refuses_group_to_prevent_command_leak(self):
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=123),
+            effective_chat=SimpleNamespace(type="group"),
+            effective_message=message,
+        )
+        context = SimpleNamespace(application=self.app)
+        with patch("bot.ADMIN_IDS", {123}):
+            import asyncio
+            asyncio.run(admin_help_center.admin_help(update, context))
+        message.reply_text.assert_awaited_once()
+        self.assertIn("chat pribadi", message.reply_text.await_args.args[0])
+
+    def test_admin_help_page_navigation_supports_photo_caption(self):
+        query = SimpleNamespace(
+            data="admin_help:category:banner",
+            message=SimpleNamespace(
+                chat_id=123, text=None, caption="previous caption",
+                photo=[object()], video=None, document=None,
+                edit_text=AsyncMock(), edit_caption=AsyncMock(),
+            ),
+            from_user=SimpleNamespace(id=123),
+            answer=AsyncMock(),
+        )
+        update = SimpleNamespace(callback_query=query, effective_user=query.from_user)
+        context = SimpleNamespace(application=self.app)
+        with patch("bot.ADMIN_IDS", {123}):
+            import asyncio
+            asyncio.run(admin_help_center.help_callback(update, context))
+        query.message.edit_caption.assert_awaited_once()
+        query.message.edit_text.assert_not_awaited()
+        self.assertIn("/setbanner", query.message.edit_caption.await_args.kwargs["caption"])
