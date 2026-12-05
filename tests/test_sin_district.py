@@ -341,9 +341,11 @@ class DistrictCancellationCallbackTests(unittest.IsolatedAsyncioTestCase):
             bot=bot, application=SimpleNamespace(bot=bot), user_data={},
         )
         import sin_banners
-        with patch.object(sin_district, "get_gateway", return_value=gateway), \\
-             patch.object(sin_banners, "send_page", new=AsyncMock()) as send_page, \\
-             patch.object(sin_district, "deliver_paid_order", new=AsyncMock()) as deliver:
+        with (
+            patch.object(sin_district, "get_gateway", return_value=gateway),
+            patch.object(sin_banners, "send_page", new=AsyncMock()) as send_page,
+            patch.object(sin_district, "deliver_paid_order", new=AsyncMock()) as deliver,
+        ):
             await sin_district.callback(update, context)
 
         query.answer.assert_awaited_once()
