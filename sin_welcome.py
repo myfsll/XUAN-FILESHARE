@@ -31,9 +31,11 @@ def _button(text, callback_data, style=None):
 
 def welcome_keyboard():
     return InlineKeyboardMarkup([
-        [_button("SIN DISTRICT", "welcome:district", "success")],
-        [_button("FILE SHARE", "welcome:fileshare", "success")],
-        [_button("REPORT BUG/CS", "welcome:report", "danger")],
+        [
+            _button("[ SIN DISTRICT ]", "welcome:district", "success"),
+            _button("[ FILE SHARE ]", "welcome:fileshare", "success"),
+        ],
+        [_button("[ REPORT BUG/CS ]", "welcome:report", "success")],
     ])
 
 
@@ -43,12 +45,12 @@ def _back_welcome():
 
 def _report_keyboard():
     return InlineKeyboardMarkup([
-        [_button("Bug pada bot", "report:category:bot", "primary")],
-        [_button("File Share / pembuatan link", "report:category:upload", "primary")],
-        [_button("Akses atau download file", "report:category:access", "primary")],
-        [_button("Pemilihan produk VIP", "report:category:product", "primary")],
-        [_button("Checkout / pembayaran", "report:category:checkout", "primary")],
-        [_button("Pertanyaan lainnya", "report:category:other", "primary")],
+        [_button("Bug pada bot", "report:category:bot", "primary"),
+         _button("File Share / pembuatan link", "report:category:upload", "primary")],
+        [_button("Akses atau download file", "report:category:access", "primary"),
+         _button("Pemilihan produk VIP", "report:category:product", "primary")],
+        [_button("Checkout / pembayaran", "report:category:checkout", "primary"),
+         _button("Pertanyaan lainnya", "report:category:other", "primary")],
         [_button("KEMBALI KE WELCOME", "welcome:home", "danger")],
     ])
 
@@ -86,12 +88,10 @@ async def show_welcome(update, context, edit=False):
         "• FILE SHARE — ubah file menjadi link yang dapat dibagikan.\n\n"
         "Pilih layanan atau laporkan kendala melalui tombol di bawah."
     )
-    if edit and update.callback_query:
-        await _edit_or_send(update.callback_query, text, welcome_keyboard())
-    else:
-        await update.effective_message.reply_text(
-            text, reply_markup=welcome_keyboard(), parse_mode=ParseMode.HTML
-        )
+    import sin_banners
+    await sin_banners.render_page(
+        update, context, "welcome", text, welcome_keyboard(), edit=edit
+    )
 
 
 async def show_report_menu(update, context, edit=False):
