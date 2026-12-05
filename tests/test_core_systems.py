@@ -141,28 +141,58 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("AKTIF", message.reply_text.await_args.args[0])
 
     async def test_admin_help_denies_non_admin(self):
+        import admin_help_center
         message = SimpleNamespace(reply_text=AsyncMock())
         update = SimpleNamespace(effective_user=SimpleNamespace(id=999), effective_message=message)
-        context = SimpleNamespace()
+        context = SimpleNamespace(application=SimpleNamespace(handlers={}))
         with patch.object(appbot, "ADMIN_IDS", {123}):
-            await appbot.admin_help(update, context)
+            await admin_help_center.admin_help(update, context)
         self.assertIn("hanya tersedia untuk admin", message.reply_text.await_args.args[0])
 
-    async def test_admin_help_lists_only_registered_admin_commands(self):
+    async def test_admin_help_shows_registered_categories_instead_of_legacy_text_dump(self):
+        from telegram.ext import Application, CommandHandler
+        import admin_help_center
+        app = (
+            Application.builder()
+            .token("123456:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN")
+            .job_queue(None)
+            .build()
+        )
+        command_names = (
+            "addchannel", "delchannel", "channels", "testchannels",
+            "users", "ban", "broadcast", "stats", "setwelcome",
+            "createbatch", "setbatchlimit", "district_addproduct",
+            "district_products", "district_stock", "setbanner",
+            "bannerlist", "deletebanner", "setproductbanner",
+            "deleteproductbanner", "productbanners", "district_orders",
+            "district_order", "district_retry", "kipaytest", "kipaystatus",
+            "kipaysimulate", "settestichannel", "testichannel", "testimoni",
+            "deltestichannel", "retrytestimoni", "backup", "dbstats",
+            "dbcheck", "health", "botinfo", "uptime", "ping", "system",
+            "activity", "logs", "setmaintenance", "getwelcome",
+            "setlogchannel", "userinfo", "unban", "banned", "userstats",
+            "setprotection", "protection", "files", "fileinfo", "searchfile",
+            "deletefile", "storage", "cleanup", "batches", "batchinfo",
+            "deletebatch", "searchbatch", "batch_stats", "reports",
+        )
+        for name in command_names:
+            app.add_handler(CommandHandler(name, lambda *_: None))
+        admin_help_center.register(app)
         message = SimpleNamespace(reply_text=AsyncMock())
         update = SimpleNamespace(effective_user=SimpleNamespace(id=123), effective_message=message)
-        context = SimpleNamespace()
-        with unittest.mock.patch.object(appbot, "ADMIN_IDS", {123}):
-            await appbot.admin_help(update, context)
-        help_text = message.reply_text.await_args.args[0]
-        for command in ("/addchannel", "/delchannel", "/channels", "/testchannels"):
-            self.assertIn(command, help_text)
-        for implemented in ("/users", "/ban", "/broadcast", "/stats", "/setwelcome", "/createbatch", "/setbatchlimit"):
-            self.assertIn(implemented, help_text)
-        for category in ("User Management", "File Management", "Force Subscribe Management",
-                         "Broadcast Management", "Bot Configuration",
-                         "Statistics &amp; Monitoring", "Maintenance &amp; Database"):
-            self.assertIn(category, help_text)
+        context = SimpleNamespace(application=app)
+        with patch.object(appbot, "ADMIN_IDS", {123}):
+            await admin_help_center.admin_help(update, context)
+        text = message.reply_text.await_args.args[0]
+        self.assertIn("SIN DISTRICT — ADMIN HELP CENTER", text)
+        keyboard = message.reply_text.await_args.kwargs["reply_markup"].inline_keyboard
+        labels = [button.text for row in keyboard for button in row]
+        for category in ("HELP PRODUCT", "HELP BANNER", "HELP ORDER", "HELP PAYMENT",
+                         "HELP CHANNEL", "HELP TESTIMONI", "HELP SYSTEM",
+                         "HELP DATABASE", "HELP SECURITY", "HELP DEVELOPER"):
+            self.assertIn(category, labels)
+        self.assertEqual([len(row) for row in keyboard[:-1]], [2, 2, 2, 2, 2])
+        self.assertEqual(keyboard[-1][0].text, "KEMBALI KE MENU UTAMA")
 
 
 class PersistentLinkTests(unittest.TestCase):
