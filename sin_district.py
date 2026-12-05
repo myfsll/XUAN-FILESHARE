@@ -925,8 +925,10 @@ async def _checkout_listvip(query, context, product_id, session_token):
         photo = BytesIO(qr)
         photo.name = "sin-district-qris.png"
         kb = InlineKeyboardMarkup([
-            [_button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary")],
-            [_button("BATALKAN PESANAN DAN MENU TOKO", f"district:cancel:{order['order_ref']}", "danger")],
+            [
+                _button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary"),
+                _button("BATALKAN PESANAN DAN MENU TOKO", f"district:cancel:{order['order_ref']}", "danger"),
+            ],
             [_button("MENU TOKO", "district:menu", "danger")],
         ])
         qris_message = await query.message.reply_photo(
@@ -1022,8 +1024,10 @@ async def _checkout(query, context, mode="bulk"):
         photo = BytesIO(qr)
         photo.name = "sin-district-qris.png"
         kb = InlineKeyboardMarkup([
-            [_button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary")],
-            [_button("BATALKAN PESANAN DAN MENU TOKO", f"district:cancel:{order['order_ref']}", "danger")],
+            [
+                _button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary"),
+                _button("BATALKAN PESANAN DAN MENU TOKO", f"district:cancel:{order['order_ref']}", "danger"),
+            ],
             [_button("MENU TOKO", "district:menu", "danger")],
         ])
         qris_message = await query.message.reply_photo(
@@ -1555,7 +1559,8 @@ async def history_command(update, context):
     if not rows:
         await update.effective_message.reply_text("Belum ada riwayat order.")
         return
-    kb = [[_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}", "primary")] for r in rows]
+    order_buttons = [_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}", "primary") for r in rows]
+    kb = [order_buttons[i:i + 2] for i in range(0, len(order_buttons), 2)]
     kb.append([_button("KEMBALI", "district:menu", "danger")])
     await update.effective_message.reply_text("Pilih pesanan:", reply_markup=InlineKeyboardMarkup(kb))
 
