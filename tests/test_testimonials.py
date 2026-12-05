@@ -1,0 +1,191 @@
+import asyncio
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from telegram.error import TimedOut
+
+import sin_fileshare_db as db
+import sin_district
+from payment import store as payment_store
+from payment import testimonials
+
+
+class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        db.DB_PATH = os.path.join(self.tmp.name, "testimonial.sqlite3")
+        db.init_db()
+        payment_store.init_payment_db()
+        sin_district.init_db()
+        testimonials.init_db()
+        self.user_id = 8480712672
+        db.register_user(SimpleNamespace(
+            id=self.user_id, username="konsuke2", first_name="Rama"
+        ))
+        self.product_a = sin_district.add_product(
+            "VIP KOLPRI", "Produk A", 20000, "-100123456789", stock=10
+        )
+        self.product_b = sin_district.add_product(
+            "VIP INDO", "Produk B", 40000, "-100123456788", stock=10
+        )
+        self.channel_id = "-100987654321"
+        db.set_setting(testimonials.CHANNEL_SETTING, self.channel_id)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _paid_order(self, cart=None, order_ref=None):
+        order = sin_district.create_order(
+            self.user_id,
+            cart or {str(self.product_a): 1},
+        )
+        trx_id = "SBX-" + (order_ref or order["order_ref"])
+        sin_district.attach_payment(order["order_ref"], {
+            "trx_id": trx_id,
+            "amount": order["total"],
+            "status": "pending",
+            "provider": "qris",
+            "mode": "sandbox",
+        })
+        payment_store.update_payment_status(trx_id, {
+            "status": "paid",
+            "amount": order["total"],
+            "provider": "qris",
+        })
+        sin_district.mark_paid(order["order_ref"])
+        return sin_district.get_order(order["order_ref"])
+
+    def _application(self, send_message=None):
+        return SimpleNamespace(bot=SimpleNamespace(
+            username="sin_district_bot",
+            send_message=send_message or AsyncMock(return_value=SimpleNamespace(message_id=777))
+        ))
+
+    async def test_pending_payment_never_publishes(self):
+        order = sin_district.create_order(self.user_id, {str(self.product_a): 1})
+        trx_id = "SBX-PENDING-" + order["order_ref"]
+        sin_district.attach_payment(order["order_ref"], {
+            "trx_id": trx_id, "amount": order["total"], "status": "pending"
+        })
+        send = AsyncMock()
+        self.assertFalse(await testimonials.publish_testimonial(
+            self._application(send), order["order_ref"]
+        ))
+        send.assert_not_awaited()
+        self.assertIsNone(testimonials.get_publication(order["order_ref"]))
+
+    async def test_paid_order_publishes_with_verified_data_and_wib_time(self):
+        order = self._paid_order()
+        send = AsyncMock(return_value=SimpleNamespace(message_id=101))
+        self.assertTrue(await testimonials.publish_testimonial(
+            self._application(send), order["order_ref"]
+        ))
+        send.assert_awaited_once()
+        text = send.await_args.kwargs["text"]
+        self.assertIn("SIN DISTRICT", text)
+        self.assertIn("Rama", text)
+        self.assertIn(str(self.user_id), text)
+        self.assertIn("@konsuke2", text)
+        self.assertIn("VIP KOLPRI", text)
+        self.assertIn("Rp20.000", text)
+        self.assertIn("QRIS", text)
+        self.assertIn(order["order_ref"], text)
+        self.assertIn("WIB", text)
+        publication = testimonials.get_publication(order["order_ref"])
+        self.assertEqual(publication["status"], "PUBLISHED")
+        self.assertEqual(publication["telegram_message_id"], 101)
+        self.assertEqual(publication["channel_id"], self.channel_id)
+
+    async def test_duplicate_webhook_attempt_does_not_duplicate_post(self):
+        order = self._paid_order()
+        send = AsyncMock(return_value=SimpleNamespace(message_id=102))
+        app = self._application(send)
+        self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        send.assert_awaited_once()
+
+    async def test_bulk_vip_is_one_post_with_distinct_product_count(self):
+        order = self._paid_order({
+            str(self.product_a): 1,
+            str(self.product_b): 1,
+        })
+        send = AsyncMock(return_value=SimpleNamespace(message_id=103))
+        self.assertTrue(await testimonials.publish_testimonial(
+            self._application(send), order["order_ref"]
+        ))
+        send.assert_awaited_once()
+        text = send.await_args.kwargs["text"]
+        self.assertIn("VIP KOLPRI", text)
+        self.assertIn("VIP INDO", text)
+        self.assertIn("Jumlah Produk:</b> 2", text)
+        self.assertIn("Rp60.000", text)
+
+    async def test_failed_publication_can_be_retried_without_duplicate_after_success(self):
+        order = self._paid_order()
+        send = AsyncMock(side_effect=[
+            RuntimeError("temporary Telegram failure"),
+            SimpleNamespace(message_id=104),
+        ])
+        app = self._application(send)
+        self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(testimonials.get_publication(order["order_ref"])["status"], "FAILED")
+        self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(testimonials.get_publication(order["order_ref"])["status"], "PUBLISHED")
+        self.assertEqual(send.await_count, 2)
+        self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(send.await_count, 2)
+
+    async def test_expired_failed_and_cancelled_payment_never_publish(self):
+        for status in ("expired", "failed", "cancelled"):
+            with self.subTest(status=status):
+                order = sin_district.create_order(
+                    self.user_id, {str(self.product_a): 1}
+                )
+                trx_id = "SBX-" + status.upper() + "-" + order["order_ref"]
+                sin_district.attach_payment(order["order_ref"], {
+                    "trx_id": trx_id,
+                    "amount": order["total"],
+                    "status": "pending",
+                })
+                with db.connection() as conn:
+                    conn.execute(
+                        "UPDATE payment_orders SET status=? WHERE trx_id=?",
+                        (status, trx_id),
+                    )
+                send = AsyncMock()
+                self.assertFalse(await testimonials.publish_testimonial(
+                    self._application(send), order["order_ref"]
+                ))
+                send.assert_not_awaited()
+
+    async def test_paid_order_waits_for_channel_then_auto_retry_can_publish(self):
+        order = self._paid_order()
+        db.set_setting(testimonials.CHANNEL_SETTING, "")
+        send = AsyncMock(return_value=SimpleNamespace(message_id=105))
+        app = self._application(send)
+        self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(testimonials.get_publication(order["order_ref"])["status"], "PENDING")
+        send.assert_not_awaited()
+        db.set_setting(testimonials.CHANNEL_SETTING, self.channel_id)
+        self.assertEqual(
+            [row["order_ref"] for row in testimonials.list_retryable_publications()],
+            [order["order_ref"]],
+        )
+        self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        send.assert_awaited_once()
+
+    async def test_ambiguous_telegram_timeout_is_not_retried_to_avoid_duplicate(self):
+        order = self._paid_order()
+        send = AsyncMock(side_effect=TimedOut("request timed out"))
+        app = self._application(send)
+        self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(testimonials.get_publication(order["order_ref"])["status"], "UNKNOWN")
+        self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
+        send.assert_awaited_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
