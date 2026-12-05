@@ -258,3 +258,10 @@ Products are not preloaded with invented inventory. An administrator must add th
 - Welcome, SIN DISTRICT, LIST VIP, checkout, Force Subscribe, support-report, and Help Center layouts use the shared builders. BORONG VIP uses one button per row; multi-select, selected/unselected styles, clear, checkout, and back actions remain intact.
 - If a configured menu banner cannot be sent, the menu falls back to a text message. The Help Center itself does not depend on banner configuration.
 
+## Admin Help Center and keyboard layout
+
+- Run `/help` from the bot's private chat as a configured admin. The command catalogue is not shown in groups.
+- The Help Center builds its category pages from the application's registered command handlers, so unregistered commands are omitted.
+- Help callbacks use the `admin_help:` namespace and re-check the current Telegram user against `ADMIN_IDS` on every interaction.
+- Text and photo-caption messages are edited with the matching Telegram method; the Help Center does not depend on configured banners.
+- Shared keyboard layout helpers are in `keyboard_layout.py`. BORONG VIP uses one button per row and retains multi-select, clear, checkout, and back actions.
