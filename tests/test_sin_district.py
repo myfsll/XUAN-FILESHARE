@@ -52,6 +52,22 @@ class DistrictStoreTests(unittest.TestCase):
             "district:help", "welcome:home"
         ])
 
+    def test_bulk_vip_keyboard_is_single_column_and_preserves_multiselect_actions(self):
+        products = [
+            {"product_id": 1, "name": "VIP A", "price": 10000},
+            {"product_id": 2, "name": "VIP B", "price": 20000},
+            {"product_id": 3, "name": "VIP C", "price": 30000},
+        ]
+        rows = sin_district._bulk_keyboard(products, {"2"}).inline_keyboard
+        self.assertEqual([len(row) for row in rows], [1, 1, 1, 1, 1, 1])
+        self.assertEqual([row[0].callback_data for row in rows], [
+            "bulk:toggle:1", "bulk:toggle:2", "bulk:toggle:3",
+            "bulk:clear", "bulk:checkout", "bulk:back",
+        ])
+        self.assertEqual([row[0].style for row in rows[:3]], [
+            "primary", "success", "primary"
+        ])
+
     def test_product_catalogue_and_stock(self):
         product = sin_district.get_product(self.product_id)
         self.assertEqual(product["name"], "VIP INDO")
