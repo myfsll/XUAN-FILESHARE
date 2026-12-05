@@ -87,5 +87,40 @@ class ProductSessionSecurityTests(unittest.TestCase):
         self.assertIsNone(products._valid_session(context, "other-token", 42, "delete"))
 
 
+class ProductCommandRegistrationTests(unittest.TestCase):
+    def test_product_commands_and_aliases_are_registered(self):
+        from telegram.ext import Application, CommandHandler, CallbackQueryHandler
+        original_path = db.DB_PATH
+        with tempfile.TemporaryDirectory() as folder:
+            try:
+                db.DB_PATH = os.path.join(folder, "registration.sqlite3")
+                db.init_db()
+                app = (
+                    Application.builder()
+                    .token("123456:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN")
+                    .job_queue(None)
+                    .build()
+                )
+                district.register(app)
+                products.register(app)
+                commands = {
+                    command
+                    for handlers in app.handlers.values()
+                    for handler in handlers
+                    if isinstance(handler, CommandHandler)
+                    for command in handler.commands
+                }
+                self.assertTrue({"district_addproduct", "addproduct", "deleteproduct",
+                                 "changeproduct", "productid", "products"}.issubset(commands))
+                self.assertTrue(any(
+                    isinstance(handler, CallbackQueryHandler)
+                    and handler.pattern
+                    and handler.pattern.match("product_admin:cancel:token")
+                    for handlers in app.handlers.values() for handler in handlers
+                ))
+            finally:
+                db.DB_PATH = original_path
+
+
 if __name__ == "__main__":
     unittest.main()

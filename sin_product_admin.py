@@ -675,6 +675,8 @@ async def product_callback(update, context):
 
 def register(application):
     init_db()
+    # Keep the original /district_addproduct command and expose the shorter alias.
+    application.add_handler(CommandHandler("addproduct", district.admin_addproduct))
     application.add_handler(CommandHandler("deleteproduct", deleteproduct_command))
     application.add_handler(CommandHandler("changeproduct", changeproduct_command))
     application.add_handler(CommandHandler("productid", productid_command))

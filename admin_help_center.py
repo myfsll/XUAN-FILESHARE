@@ -12,6 +12,7 @@ PREFIX = "admin_help:"
 CATEGORIES = {
     "product": ("HELP PRODUCT", {
         "district_addproduct": ("/district_addproduct <HARGA> | <CHAT_ID> | <NAMA> | <DESKRIPSI>", "Menambahkan produk dan memverifikasi akses bot ke tujuan."),
+        "addproduct": ("/addproduct <HARGA> | <CHAT_ID> | <NAMA> | <DESKRIPSI>", "Alias singkat untuk menambahkan produk; command lama tetap didukung."),
         "district_products": ("/district_products", "Menampilkan produk, harga, stok, dan status aktif."),
         "district_stock": ("/district_stock <PRODUCT_ID> <STOK|-1>", "Mengubah stok; -1 berarti unlimited."),
         "deleteproduct": ("/deleteproduct <PRODUCT_ID>", "Mengarsipkan produk setelah konfirmasi; order lama dipertahankan."),
