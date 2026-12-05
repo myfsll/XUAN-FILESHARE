@@ -698,12 +698,16 @@ def _catalog_text(title, products, selected, total, mode):
 
 
 def _listvip_keyboard(products, selected=None):
-    rows = []
-    for p in products:
-        label = f"{p['name']} — Rp{p['price']:,}"
-        rows.append([_button(label[:60], f"listvip:select:{p['product_id']}", "success")])
-    rows.append([_button("KEMBALI", "listvip:back", "danger")])
-    return InlineKeyboardMarkup(rows)
+    from keyboard_layout import build_single_column_keyboard
+    buttons = [
+        _button(
+            f"{product['name']} — Rp{product['price']:,}"[:60],
+            f"listvip:select:{product['product_id']}", "success",
+        )
+        for product in products
+    ]
+    buttons.append(_button("KEMBALI", "listvip:back", "danger"))
+    return build_single_column_keyboard(buttons)
 
 
 def _bulk_keyboard(products, selected):
@@ -803,10 +807,11 @@ async def _render_bulk(query, user_id, context=None):
 
 
 def _checkout_keyboard(mode):
+    from keyboard_layout import build_single_column_keyboard
     back = "listvip:back" if mode == "listvip" else "bulk:back"
-    return InlineKeyboardMarkup([
-        [_button("LANJUT CHECKOUT", f"{mode}:checkout", "success")],
-        [_button("KEMBALI KE KATALOG", back, "danger")],
+    return build_single_column_keyboard([
+        _button("LANJUT CHECKOUT", f"{mode}:checkout", "success"),
+        _button("KEMBALI KE KATALOG", back, "danger"),
     ])
 
 
