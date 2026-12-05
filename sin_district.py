@@ -1200,9 +1200,7 @@ async def callback(update, context):
                 latest_status = get_order(order_ref, q.from_user.id)["status"]
                 if not requested and latest_status in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
                     result_text = "Pembayaran berhasil terdeteksi bersamaan dengan pembatalan. Pesanan tetap diproses."
-                    if latest_status in {"paid", "preparing", "delivery_failed"}:
-                        mark_paid(order_ref)
-                        await deliver_paid_order(context.application, order_ref)
+                    # Fulfilment is invoked once after the final status re-read below.
                 else:
                     mode_to_clear = "listvip" if (order.get("idempotency_key") or "").startswith("listvip:") else "bulk"
                     clear_cart(q.from_user.id, mode_to_clear)
