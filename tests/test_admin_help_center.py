@@ -69,6 +69,31 @@ class AdminHelpCenterTests(unittest.TestCase):
         self.assertEqual(rows[-1][0].text, "KEMBALI KE MENU UTAMA")
         self.assertEqual(rows[-1][0].callback_data, "admin_help:main")
 
+    def test_admin_can_open_category_detail_with_navigation(self):
+        query = SimpleNamespace(
+            data="admin_help:category:product",
+            message=SimpleNamespace(
+                chat_id=123, text="previous", caption=None,
+                photo=None, video=None, document=None,
+                edit_text=AsyncMock(), edit_caption=AsyncMock(),
+            ),
+            from_user=SimpleNamespace(id=123),
+            answer=AsyncMock(),
+        )
+        update = SimpleNamespace(callback_query=query, effective_user=query.from_user)
+        context = SimpleNamespace(application=self.app)
+        with patch("bot.ADMIN_IDS", {123}):
+            import asyncio
+            asyncio.run(admin_help_center.help_callback(update, context))
+        query.message.edit_text.assert_awaited_once()
+        rendered = query.message.edit_text.await_args.args[0]
+        self.assertIn("/district_addproduct", rendered)
+        self.assertIn("HELP PRODUCT", rendered)
+        buttons = query.message.edit_text.await_args.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual([row[0].text for row in buttons], [
+            "KEMBALI KE HELP CENTER", "KEMBALI KE MENU UTAMA"
+        ])
+
     def test_non_admin_callback_is_rejected_before_edit(self):
         query = SimpleNamespace(
             data="admin_help:home", message=SimpleNamespace(chat_id=99),
