@@ -92,10 +92,48 @@ def init_db():
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY(user_id, mode, product_id)
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS district_product_confirmations (
+            token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
+            quoted_price INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
         cart_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_cart_items)")}
         if "updated_at" not in cart_columns:
             conn.execute("ALTER TABLE district_cart_items ADD COLUMN updated_at TEXT")
             conn.execute("UPDATE district_cart_items SET updated_at=CURRENT_TIMESTAMP WHERE updated_at IS NULL")
+
+
+def create_product_confirmation(user_id, product_id, quoted_price):
+    token = secrets.token_urlsafe(12)
+    with db.connection() as conn:
+        conn.execute("UPDATE district_product_confirmations SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND status='pending'", (int(user_id),))
+        conn.execute("INSERT INTO district_product_confirmations(token,user_id,product_id,quoted_price) VALUES(?,?,?,?)", (token, int(user_id), int(product_id), int(quoted_price)))
+    return token
+
+
+def get_product_confirmation(token, user_id):
+    with db.connection() as conn:
+        row = conn.execute("""SELECT * FROM district_product_confirmations WHERE token=? AND user_id=?
+                              AND datetime(created_at)>=datetime('now','-30 minutes')""", (str(token), int(user_id))).fetchone()
+    return dict(row) if row else None
+
+
+def confirm_product_session(token, user_id):
+    with db.connection() as conn:
+        row = conn.execute("SELECT status FROM district_product_confirmations WHERE token=? AND user_id=?", (str(token), int(user_id))).fetchone()
+        if not row or row["status"] not in {"pending", "confirmed"}:
+            return False
+        if row["status"] == "pending":
+            conn.execute("""UPDATE district_product_confirmations SET status='confirmed',updated_at=CURRENT_TIMESTAMP
+                            WHERE token=? AND user_id=? AND status='pending'""", (str(token), int(user_id)))
+        return True
+
+
+def cancel_product_session(token, user_id):
+    with db.connection() as conn:
+        return conn.execute("""UPDATE district_product_confirmations SET status='cancelled',updated_at=CURRENT_TIMESTAMP
+                               WHERE token=? AND user_id=? AND status='pending'""", (str(token), int(user_id))).rowcount > 0
 
 
 def _event(conn, order_ref, status, note=""):
@@ -598,10 +636,10 @@ def _button(text, callback_data, style=None):
 
 def _main_keyboard():
     return InlineKeyboardMarkup([
-        [_button("LIST VIP", "district:listvip", "success")],
-        [_button("BORONG VIP", "district:bulk_vip", "success")],
-        [_button("RIWAYAT ORDER", "district:history", "danger")],
-        [_button("HELP / CUSTOMER SERVICE", "district:help", "danger")],
+        [_button("LIST VIP", "district:listvip", "success"),
+         _button("BORONG VIP", "district:bulk_vip", "success")],
+        [_button("RIWAYAT ORDER", "district:history", "success"),
+         _button("HELP / CUSTOMER SERVICE", "district:help", "success")],
         [_button("KEMBALI KE WELCOME", "welcome:home", "danger")],
     ])
 
@@ -685,12 +723,8 @@ async def show_shop_menu(update, context, edit=False):
         "<b>SIN DISTRICT — DIGITAL STORE</b>\n"
         "Pilih layanan toko yang ingin kamu gunakan."
     )
-    if edit and update.callback_query:
-        await _edit_message(update.callback_query, text, _main_keyboard())
-    else:
-        await update.effective_message.reply_text(
-            text, reply_markup=_main_keyboard(), parse_mode=ParseMode.HTML
-        )
+    import sin_banners
+    await sin_banners.render_page(update, context, "district", text, _main_keyboard(), edit=edit)
 
 
 async def show_home(update, context, edit=False):
@@ -726,20 +760,30 @@ def _listvip_text(products):
             if description:
                 line += f"\n  {description}"
             lines.append(line)
-    lines.extend(["", "Tekan salah satu produk untuk langsung membuat pesanan dan invoice QRIS."])
+    lines.extend(["", "Pilih produk untuk melihat foto sampel dan konfirmasi sebelum pembayaran."])
     return "\n".join(lines)
 
 
-async def _render_listvip(query, user_id):
+async def _render_listvip(query, user_id, context=None):
     products = _catalog_products()
-    await _edit_message(query, _listvip_text(products), _listvip_keyboard(products))
+    if context is None:
+        await _edit_message(query, _listvip_text(products), _listvip_keyboard(products))
+    else:
+        import sin_banners
+        await sin_banners.render_page(SimpleNamespace(callback_query=query), context, "listvip",
+                                      _listvip_text(products), _listvip_keyboard(products), edit=True)
 
 
-async def _render_bulk(query, user_id):
+async def _render_bulk(query, user_id, context=None):
     products = _catalog_products()
     selected, chosen_products, total = _cart_totals(user_id, "bulk")
     text = _catalog_text("BORONG VIP — PILIH PRODUK", products, selected, total, "bulk")
-    await _edit_message(query, text, _bulk_keyboard(products, selected))
+    if context is None:
+        await _edit_message(query, text, _bulk_keyboard(products, selected))
+    else:
+        import sin_banners
+        await sin_banners.render_page(SimpleNamespace(callback_query=query), context, "bulkvip",
+                                      text, _bulk_keyboard(products, selected), edit=True)
 
 
 def _checkout_keyboard(mode):
@@ -766,14 +810,41 @@ async def _show_cart(query, user_id, mode):
     await _edit_message(query, text, _checkout_keyboard(mode))
 
 
-async def _checkout_listvip(query, context, product_id):
-    """Create a single-product order and invoice directly from LIST VIP."""
-    user_id = query.from_user.id
+async def _show_product_confirmation(query, context, product_id, session_token=None):
     product = get_product(product_id)
     if not product or not product["active"] or product["stock"] == 0:
-        await _render_listvip(query, user_id)
+        await _render_listvip(query, query.from_user.id, context)
         return
-    key = f"listvip:{user_id}:{query.message.message_id}:{product_id}"
+    token = session_token or create_product_confirmation(query.from_user.id, product_id, product["price"])
+    text = ("<b>KONFIRMASI PRODUK</b>\n\n"
+            f"Produk: <b>{html.escape(product['name'])}</b>\n"
+            f"Harga: <b>Rp{int(product['price']):,}</b>\n"
+            "Jumlah: 1\n\nSilakan periksa produk sebelum melanjutkan pembayaran.")
+    keyboard = InlineKeyboardMarkup([
+        [_button("KONFIRMASI & BAYAR", f"listvip:confirm:{token}", "success")],
+        [_button("BATALKAN / KEMBALI KE MENU TOKO", f"listvip:cancelconfirm:{token}", "danger")],
+    ])
+    import sin_banners
+    await sin_banners.render_page(SimpleNamespace(callback_query=query), context, "product",
+                                  text, keyboard, edit=True, product_id=product_id)
+
+
+async def _checkout_listvip(query, context, product_id, session_token):
+    """Create a single-product order only after a persisted user confirmation."""
+    user_id = query.from_user.id
+    session = get_product_confirmation(session_token, user_id)
+    product = get_product(product_id)
+    if (not session or int(session["product_id"]) != int(product_id)
+            or session["status"] not in {"pending", "confirmed"}
+            or not product or not product["active"] or product["stock"] == 0):
+        await _edit_message(query, "Sesi konfirmasi tidak valid atau sudah kedaluwarsa. Silakan pilih produk kembali.", _main_keyboard(), parse_mode=None)
+        return
+    if int(session["quoted_price"]) != int(product["price"]):
+        cancel_product_session(session_token, user_id)
+        await _edit_message(query, "Harga produk telah berubah. Periksa harga terbaru sebelum membayar.", _main_keyboard(), parse_mode=None)
+        return
+    confirm_product_session(session_token, user_id)
+    key = f"listvip:{user_id}:{session_token}"
     order = None
     invoice = None
     try:
@@ -848,8 +919,8 @@ async def _checkout_listvip(query, context, product_id):
             photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=kb
         )
         set_order_messages(order["order_ref"], query.message.chat_id, qris_message_id=qris_message.message_id)
-        instruction = await query.edit_message_text(
-            f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
+        instruction = await _edit_message(
+            query, f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
             parse_mode=ParseMode.HTML,
         )
         set_order_messages(order["order_ref"], query.message.chat_id, payment_message_id=instruction.message_id)
@@ -1031,10 +1102,10 @@ async def callback(update, context):
         elif action == "listvip":
             context.user_data["district_cart_mode"] = "listvip"
             clear_cart(q.from_user.id, "listvip")
-            await _render_listvip(q, q.from_user.id)
+            await _render_listvip(q, q.from_user.id, context)
         elif action == "bulk_vip":
             context.user_data["district_cart_mode"] = "bulk"
-            await _render_bulk(q, q.from_user.id)
+            await _render_bulk(q, q.from_user.id, context)
         elif action == "history":
             rows = list_user_orders(q.from_user.id)
             kb = [[_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}")] for r in rows]
@@ -1161,7 +1232,19 @@ async def callback(update, context):
     elif namespace == "listvip":
         await q.answer()
         if action == "select" and len(parts) == 3 and parts[2].isdigit():
-            await _checkout_listvip(q, context, int(parts[2]))
+            await _show_product_confirmation(q, context, int(parts[2]))
+        elif action == "confirm" and len(parts) == 3:
+            session = get_product_confirmation(parts[2], q.from_user.id)
+            if not session:
+                await q.answer("Sesi konfirmasi tidak valid atau kedaluwarsa.", show_alert=True)
+                return
+            await q.answer()
+            await _checkout_listvip(q, context, int(session["product_id"]), parts[2])
+        elif action == "cancelconfirm" and len(parts) == 3:
+            cancel_product_session(parts[2], q.from_user.id)
+            await q.answer("Pemilihan produk dibatalkan.")
+            context.user_data.pop("district_cart_mode", None)
+            await show_shop_menu(update, context, True)
         elif action == "checkout":
             await _render_listvip(q, q.from_user.id)
         elif action == "back":
