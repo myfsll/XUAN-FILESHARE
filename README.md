@@ -31,6 +31,7 @@ generate **private & secure shareable links**.
 ✔ Anyone with the link can access the file  
 ✔ Files auto-delete from user chat after a fixed time  
 ✔ Original files stay safe in a private Telegram channel  
+✔ File-link creation is private-chat only; group media is ignored even when the bot is a group admin  
 
 🔥 Perfect for **VIP content**, **temporary access**, and **secure delivery**
 
@@ -38,7 +39,7 @@ generate **private & secure shareable links**.
 
 🎯 FEATURES
 
-📤 Upload Photo / Video / Audio / Document  
+📤 Upload Photo / Video / Animation / Audio / Voice / Video Note / Sticker / Document (all common file extensions)  
 🔗 Generate unique secure private links  
 🔒 Store files in private Telegram channel  
 ⏳ Auto-delete delivered file from user chat (configurable; default 2 hours)  
@@ -265,3 +266,10 @@ Products are not preloaded with invented inventory. An administrator must add th
 - Help callbacks use the `admin_help:` namespace and re-check the current Telegram user against `ADMIN_IDS` on every interaction.
 - Text and photo-caption messages are edited with the matching Telegram method; the Help Center does not depend on configured banners.
 - Shared keyboard layout helpers are in `keyboard_layout.py`. BORONG VIP uses one button per row and retains multi-select, clear, checkout, and back actions.
+
+
+### Supported media and private-chat-only uploads
+
+File Share accepts Telegram photos, videos, animations/GIFs, audio, voice messages, round video notes, stickers, and documents (including arbitrary file extensions such as ZIP, PDF, APK, and archives). Links redeliver media using its matching Telegram media type; sticker and video-note messages are sent without captions because Telegram does not support captions for those methods.
+
+**Important:** upload and batch-link creation are accepted only in the bot's private chat. Messages sent in groups or supergroups are ignored and are never forwarded to the storage channel or indexed, even if SIN FILESHARE is an administrator in that group. Use the bot's private chat to create links.
