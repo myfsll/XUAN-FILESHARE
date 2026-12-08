@@ -5,6 +5,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.error import TelegramError, RetryAfter
 import sin_fileshare_db as db
+import sin_media
 
 def upload_keyboard():
     return InlineKeyboardMarkup([
@@ -14,22 +15,20 @@ def upload_keyboard():
     ])
 
 async def deliver_file(bot, chat_id, item):
-    args = (chat_id, item["file_id"])
     kwargs = {
         "caption": item.get("caption"),
         "protect_content": db.get_setting("protect_content", "OFF") == "ON",
     }
-    kind = item["file_type"]
     for attempt in range(2):
         try:
-            if kind == "photo": return await bot.send_photo(*args, **kwargs)
-            if kind == "video": return await bot.send_video(*args, **kwargs)
-            if kind == "audio": return await bot.send_audio(*args, **kwargs)
-            return await bot.send_document(*args, **kwargs)
+            return await sin_media.send_media(
+                bot, chat_id, item["file_id"], item["file_type"], **kwargs
+            )
         except RetryAfter as wait:
             if attempt:
                 raise
             await asyncio.sleep(float(wait.retry_after) + 1)
+
 
 async def discard_session(session, bot):
     for code in session.get("codes", []):
@@ -43,6 +42,9 @@ async def discard_session(session, bot):
 
 
 async def begin(update, context, gate):
+    if update.effective_chat.type != "private":
+        await update.effective_message.reply_text("File Share hanya dapat digunakan melalui chat pribadi dengan bot.")
+        return
     db.register_user(update.effective_user)
     user = db.get_user(update.effective_user.id)
     if user and user["is_banned"]:
@@ -57,6 +59,8 @@ async def begin(update, context, gate):
     await update.effective_message.reply_text("📦 Mode batch aktif. Kirim file satu per satu, lalu tekan FINISH UPLOAD.", reply_markup=upload_keyboard())
 
 async def capture(update, context, bot, gate, storage_channel_id):
+    if update.effective_chat.type != "private":
+        return True
     session = context.user_data.get("sin_batch_upload")
     if not session: return False
     if asyncio.get_running_loop().time() - session["created"] > 7200:
@@ -73,14 +77,12 @@ async def capture(update, context, bot, gate, storage_channel_id):
     status = await msg.reply_text("⏳ Menyimpan file batch...")
     try:
         forwarded = await msg.forward(chat_id=storage_channel_id)
-        if forwarded.photo: file_id, kind = forwarded.photo[-1].file_id, "photo"
-        elif forwarded.video: file_id, kind = forwarded.video.file_id, "video"
-        elif forwarded.audio: file_id, kind = forwarded.audio.file_id, "audio"
-        elif forwarded.document: file_id, kind = forwarded.document.file_id, "document"
-        else: raise ValueError("Tipe media tidak didukung")
-        media = msg.document or msg.video or msg.audio or (msg.photo[-1] if msg.photo else None)
+        stored_media, kind = sin_media.get_media(forwarded)
+        if not stored_media:
+            raise ValueError("Tipe media Telegram tidak didukung")
+        media, _ = sin_media.get_media(msg)
         code = secrets.token_urlsafe(9)
-        db.save_file(code, file_id, kind, forwarded.caption, owner_id=update.effective_user.id,
+        db.save_file(code, stored_media.file_id, kind, forwarded.caption, owner_id=update.effective_user.id,
                      file_name=getattr(media, "file_name", None), file_size=getattr(media, "file_size", None),
                      storage_message_id=forwarded.message_id, storage_chat_id=storage_channel_id)
         session["codes"].append(code)
