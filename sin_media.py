@@ -1,7 +1,7 @@
 """Telegram media type detection and delivery shared by single and batch links."""
-from telegram.error import TelegramError
 
-# Telegram Bot API media fields and their matching send methods.
+# Supported Telegram message media, mapped to the matching Bot API send method
+# and required media argument. Documents cover arbitrary file extensions.
 MEDIA_TYPES = (
     ("photo", "photo"),
     ("video", "video"),
@@ -13,6 +13,18 @@ MEDIA_TYPES = (
     ("document", "document"),
 )
 
+SEND_METHODS = {
+    "photo": ("send_photo", "photo"),
+    "video": ("send_video", "video"),
+    "animation": ("send_animation", "animation"),
+    "audio": ("send_audio", "audio"),
+    "voice": ("send_voice", "voice"),
+    "video_note": ("send_video_note", "video_note"),
+    "sticker": ("send_sticker", "sticker"),
+    "document": ("send_document", "document"),
+}
+
+
 def get_media(message):
     """Return (Telegram media object, storage type) for supported media messages."""
     for attribute, kind in MEDIA_TYPES:
@@ -23,19 +35,12 @@ def get_media(message):
             return value, kind
     return None, None
 
+
 async def send_media(bot, chat_id, file_id, file_type, caption=None, protect_content=False):
     """Send a stored Telegram file using its native media method."""
-    method = {
-        "photo": bot.send_photo,
-        "video": bot.send_video,
-        "animation": bot.send_animation,
-        "audio": bot.send_audio,
-        "voice": bot.send_voice,
-        "video_note": bot.send_video_note,
-        "sticker": bot.send_sticker,
-        "document": bot.send_document,
-    }.get(file_type, bot.send_document)
-    kwargs = {"protect_content": protect_content}
+    method_name, argument_name = SEND_METHODS.get(file_type, SEND_METHODS["document"])
+    method = getattr(bot, method_name)
+    kwargs = {"protect_content": protect_content, argument_name: file_id}
     if file_type not in {"sticker", "video_note"} and caption:
         kwargs["caption"] = caption
-    return await method(chat_id=chat_id, **({"photo" if file_type == "photo" else "video" if file_type == "video" else "animation" if file_type == "animation" else "audio" if file_type == "audio" else "voice" if file_type == "voice" else "video_note" if file_type == "video_note" else "sticker" if file_type == "sticker" else "document": file_id}), **kwargs)
+    return await method(chat_id=chat_id, **kwargs)
