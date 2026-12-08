@@ -9,6 +9,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 import sin_batch
+import sin_media
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler,
     ContextTypes, MessageHandler, filters,
@@ -276,26 +277,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⏳ Fetching your file...")
         chat_id = update.effective_chat.id
         try:
-            if data["file_type"] == "photo":
-                sent = await context.bot.send_photo(
-                    chat_id, data["file_id"], caption=data["caption"],
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
-            elif data["file_type"] == "video":
-                sent = await context.bot.send_video(
-                    chat_id, data["file_id"], caption=data["caption"],
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
-            elif data["file_type"] == "audio":
-                sent = await context.bot.send_audio(
-                    chat_id, data["file_id"], caption=data["caption"],
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
-            else:
-                sent = await context.bot.send_document(
-                    chat_id, data["file_id"], caption=data["caption"],
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
+            sent = await sin_media.send_media(
+                context.bot, chat_id, data["file_id"], data["file_type"],
+                caption=data["caption"],
+                protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+            )
             await context.bot.send_message(
                 chat_id,
                 "⚠️ <b>SECURITY NOTICE</b>\n\n"
@@ -320,24 +306,33 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ================= FILE UPLOAD =================
 async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    if not msg:
+        return
+
+    # FileShare creation is intentionally private-chat only. Being an admin in
+    # a group must never cause group media to be indexed or forwarded to storage.
+    if update.effective_chat.type != "private":
+        return
+
+    media, file_type = sin_media.get_media(msg)
+    if not media:
+        return
+
     storage.register_user(update.effective_user)
     user_record = storage.get_user(update.effective_user.id)
     if user_record and user_record["is_banned"]:
-        await update.effective_message.reply_text("⛔ Akun kamu diblokir dari penggunaan bot.")
+        await msg.reply_text("⛔ Akun kamu diblokir dari penggunaan bot.")
         return
     if storage.get_setting("maintenance", "OFF") == "ON" and not is_admin(update):
-        await update.effective_message.reply_text("🛠 Bot sedang maintenance.")
+        await msg.reply_text("🛠 Bot sedang maintenance.")
         return
     if context.user_data.get("sin_pending_banner"):
         import sin_banners
-        if await sin_banners.receive_banner_photo(update, context):
+        if file_type == "photo" and await sin_banners.receive_banner_photo(update, context):
             return
 
     if not await subscription_gate(update, context):
-        return
-
-    msg = update.effective_message
-    if not (msg.photo or msg.video or msg.document or msg.audio):
         return
 
     if context.user_data.get("sin_batch_upload") is not None:
@@ -347,21 +342,12 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
     status = await msg.reply_text("⏳ Uploading & securing your file...")
     try:
         forwarded = await msg.forward(chat_id=CHANNEL_ID)
-        if forwarded.photo:
-            file_id, file_type = forwarded.photo[-1].file_id, "photo"
-        elif forwarded.video:
-            file_id, file_type = forwarded.video.file_id, "video"
-        elif forwarded.audio:
-            file_id, file_type = forwarded.audio.file_id, "audio"
-        elif forwarded.document:
-            file_id, file_type = forwarded.document.file_id, "document"
-        else:
-            raise ValueError("Unsupported Telegram media type")
-
+        stored_media, stored_type = sin_media.get_media(forwarded)
+        if not stored_media:
+            raise ValueError("Telegram media type is not supported for storage")
         code = secrets.token_urlsafe(9)
-        media = msg.document or msg.video or msg.audio or (msg.photo[-1] if msg.photo else None)
         storage.save_file(
-            code, file_id, file_type, forwarded.caption,
+            code, stored_media.file_id, stored_type, forwarded.caption,
             owner_id=update.effective_user.id,
             file_name=getattr(media, "file_name", None),
             file_size=getattr(media, "file_size", None),
@@ -433,26 +419,11 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
             await query.edit_message_text("❌ Link file tidak ditemukan atau sudah tidak tersedia.")
             return
         try:
-            if data["file_type"] == "photo":
-                sent = await context.bot.send_photo(
-                    query.message.chat_id, data["file_id"], caption=data["caption"],
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
-            elif data["file_type"] == "video":
-                sent = await context.bot.send_video(
-                    query.message.chat_id, data["file_id"], caption=data["caption"],
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
-            elif data["file_type"] == "audio":
-                sent = await context.bot.send_audio(
-                    query.message.chat_id, data["file_id"], caption=data["caption"],
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
-            else:
-                sent = await context.bot.send_document(
-                    query.message.chat_id, data["file_id"], caption=data["caption"],
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
+            sent = await sin_media.send_media(
+                context.bot, query.message.chat_id, data["file_id"], data["file_type"],
+                caption=data["caption"],
+                protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+            )
             await context.bot.send_message(
                 query.message.chat_id,
                 "✅ Subscription verified. File berhasil dikirim.",
@@ -662,7 +633,8 @@ def main():
         check_subscription_callback, pattern="^sin_check_subscription$"
     ))
     app.add_handler(MessageHandler(
-        filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.Document.ALL,
+        filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.Document.ALL
+        | filters.ANIMATION | filters.VOICE | filters.VIDEO_NOTE | filters.Sticker.ALL,
         handle_upload,
     ))
 
