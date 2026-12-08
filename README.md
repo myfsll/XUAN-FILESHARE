@@ -31,6 +31,7 @@ generate **private & secure shareable links**.
 ✔ Anyone with the link can access the file  
 ✔ Files auto-delete from user chat after a fixed time  
 ✔ Original files stay safe in a private Telegram channel  
+✔ File-link creation is private-chat only; group media is ignored even when the bot is a group admin  
 
 🔥 Perfect for **VIP content**, **temporary access**, and **secure delivery**
 
@@ -38,7 +39,7 @@ generate **private & secure shareable links**.
 
 🎯 FEATURES
 
-📤 Upload Photo / Video / Audio / Document  
+📤 Upload Photo / Video / Animation / Audio / Voice / Video Note / Sticker / Document (all common file extensions)  
 🔗 Generate unique secure private links  
 🔒 Store files in private Telegram channel  
 ⏳ Auto-delete delivered file from user chat (configurable; default 2 hours)  
@@ -101,7 +102,16 @@ Admin sandbox commands:
 
 The webhook validates the KiPay HMAC-SHA256 signature and timestamp, fetches the transaction status server-to-server, checks the final amount, and applies status changes idempotently. Duplicate deliveries cannot mark a transaction paid twice. Sandbox payment tests do not deliver any product.
 
-**Important scope:** the current SIN - FILE SHARE repository does not yet contain the SIN DISTRICT product catalogue, cart, or order-fulfilment workflow. This change adds the reusable payment adapter, persistent payment records, webhook receiver, and admin-only sandbox smoke-test commands; it does not pretend that a customer-facing store or automatic product delivery is already implemented. Keep `KIPAY_MODE=sandbox` until the live credentials, public webhook URL, merchant setup, and production approval have been verified.
+The customer-facing SIN DISTRICT catalogue, isolated shopping carts, KiPay checkout, order tracking, and automatic invite delivery are implemented in the `feature/sin-district-store` branch. Keep `KIPAY_MODE=sandbox` until live credentials, public webhook routing, merchant setup, and production approval have been verified.
+
+### Content protection
+
+Admin controls:
+- `/setprotection on` — enable Telegram protected content for future file deliveries.
+- `/setprotection off` — disable protected content.
+- `/protection` — show the current setting.
+
+The setting is stored in SQLite and defaults to OFF. When enabled, single-file and batch deliveries use Telegram's `protect_content` option to restrict forwarding and saving through Telegram clients. This is a platform restriction, not DRM; it cannot prevent screenshots, screen recording, or capture using another device.
 
 ### User and batch management
 
@@ -161,3 +171,105 @@ python bot.py
   <img src="https://img.shields.io/badge/🚀_Build-green?style=for-the-badge">
 </p>
 
+
+
+## XUAN-FILESHARE Welcome & SIN DISTRICT Store
+
+The plain \`/start\` command opens a welcome landing page first. The existing FileShare deep-link routes (\`/start <file_code>\` and \`/start b_<batch_token>\`) remain on the original delivery path.
+
+Welcome buttons:
+- **SIN DISTRICT** — opens the separate digital store.
+- **FILE SHARE** — explains how to upload media and create a reusable link; the original upload/deep-link handlers remain active.
+- **REPORT BUG/CS** — opens a categorized support report flow. Reports store user ID, username, name, category, text, timestamp, and delivery status in the existing SQLite database. Admin notifications are sent to configured \`ADMIN_IDS\`; \`/reports\` lists recent reports.
+
+The welcome message uses the existing `welcome_text` setting configured with `/setwelcome`. Use `{first_name}` in that text to insert the customer's first name. Welcome and store banners are stored as Telegram file IDs in SQLite and can be changed by admins without source edits.
+
+SIN DISTRICT customer menu:
+- **LIST VIP** — one-time product selection. The existing catalogue, products, prices, and single-selection behavior are preserved. Selecting a product opens a per-product sample preview and confirmation screen before the QRIS invoice is created. The confirmation is tied to the Telegram user, product ID, quoted price, and a 30-minute session; price and stock are revalidated in the same SQLite transaction that creates the order. There are no quantity controls or clear-selection button in this mode.
+- **BORONG VIP** — independent multi-selection cart. Tapping a product toggles it on/off; selected buttons use green styling, unselected buttons use blue styling, and only this mode has **KOSONGKAN PILIHAN**.
+- **RIWAYAT ORDER** — customer order history and tracker.
+- **HELP / CUSTOMER SERVICE** — contact support.
+- **KEMBALI KE WELCOME** — returns to the landing page.
+
+Menu layouts use up to two inline buttons per row (the original LIST VIP product catalogue remains one product per row). Welcome, SIN DISTRICT, LIST VIP, and BORONG VIP each have independent optional banners. When a banner is absent, the bot falls back to a text menu. Banner records are keyed by banner type and (for product samples) the database `PRODUCT_ID`; they include the Telegram `file_id`, admin ID, and update timestamp. The image itself remains hosted by Telegram and is not committed to Git. Banner replacement is an upsert after a valid photo is received, so a failed upload does not remove the previous image.
+
+Both cart modes are stored in SQLite per Telegram user and expire after seven days of inactivity. They are isolated by user and by mode. Checkout re-reads product active state, current price, and stock before reserving stock and creating a KiPay invoice.
+
+Official Telegram inline button styling uses \`primary\` (blue), \`success\` (green), and \`danger\` (red). This project pins \`python-telegram-bot==22.8\`, which exposes the \`InlineKeyboardButton.style\` field. Styling is displayed only by supported Telegram clients (released after February 9, 2026); older clients show normal buttons.
+
+Payment and fulfilment:
+- Checkout creates a KiPay QRIS invoice using the selected gateway.
+- The webhook verifies the signed event, fetches the transaction from KiPay, checks the amount, and updates payment status idempotently.
+- A verified payment triggers a unique Telegram invite link for each purchased unit. Links are limited to one member and expire after \`DISTRICT_INVITE_TTL\` seconds (default 86400). The bot must be an administrator of each destination channel/group.
+- Failed invite creation is recorded, admin notifications are sent, and \`/district_retry <ORDER_REF>\` retries delivery without regenerating links already persisted for that order.
+- Finite stock is reserved at checkout and released on invoice failure or verified expiry. A user cancellation is recorded as `cancellation_requested`; the invoice is not falsely marked void because this integration has no gateway void endpoint. The QRIS image is removed from the chat, and the store menu is shown again. A successful KiPay status wins over a concurrent cancellation request. Regression coverage exercises both pending-invoice cancellation navigation and a paid-webhook race during cancellation.
+- Voucher codes support fixed or percentage discounts.
+
+Admin banner commands:
+- `/setbanner welcome|district|listvip|bulkvip` — request and save a replacement menu photo.
+- `/bannerlist` — list configured banners and update metadata.
+- `/deletebanner <TYPE>` — remove a menu banner.
+- `/setproductbanner <PRODUCT_ID>` — save a sample photo for a database product.
+- `/deleteproductbanner <PRODUCT_ID>` — remove a product sample photo.
+- `/productbanners` — list configured product sample photos.
+
+Admin commands:
+- \`/district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI\`
+- \`/district_products\`
+- \`/district_stock <PRODUCT_ID> <STOK|-1>\` (\`-1\` means unlimited)
+- \`/district_orders\`, \`/district_order <ORDER_REF>\`
+- \`/district_voucher CODE percent|fixed VALUE [MIN_TOTAL]\`
+- \`/district_retry <ORDER_REF>\`
+- \`/district_testimonial <ORDER_REF>\`
+- \`/reports\` — recent bug/CS reports
+
+Configure:
+- \`KIPAY_MODE=sandbox\` or \`KIPAY_MODE=production\` explicitly.
+- Existing KiPay API key, webhook secret, public HTTPS webhook routing, and \`PAYMENT_GATEWAY=kipay\` settings.
+- \`DISTRICT_INVITE_TTL=86400\` (optional; minimum 300 seconds).
+- Set the bot as admin in every Telegram channel/group used as a product destination.
+
+Products are not preloaded with invented inventory. An administrator must add the actual product destination chat IDs and verify bot admin permissions before selling. Live payment and public HTTPS webhook connectivity must be tested with the merchant's real KiPay project before production use.
+
+### Order tracker and delivery safety refinements
+
+- The tracker has separate stages for order creation, invoice creation, waiting for payment,
+  payment verification, access preparation, delivery, and completion.
+- Failed invoice, expired invoice, cancelled order, and delivery failure each have a
+  distinct terminal/warning marker.
+- The customer **REFRESH STATUS** button checks the current transaction status directly
+  with KiPay, validates the amount, updates the local payment record, and starts
+  fulfillment when payment is confirmed.
+- The tracker displays the gateway transaction ID, invoice amount, gateway status,
+  and invoice expiry when a payment record exists.
+- Delivery uses an atomic database claim so a webhook and a customer refresh cannot
+  start two concurrent invite-generation jobs for the same order.
+- Admin retry refuses to restart a delivery marked active for less than 10 minutes;
+  stale deliveries can be reopened for manual retry.
+- Sandbox transactions are rejected when `KIPAY_MODE=production`, and production
+  mode rejects sandbox transaction identifiers.
+
+### Admin Help Center and keyboard layouts
+
+- Admin-only `/help` opens the categorized **SIN DISTRICT — ADMIN HELP CENTER**.
+- Help categories are generated from the command handlers registered by the running application. Commands that are not registered are omitted, and empty categories are hidden.
+- Every Help Center callback re-checks the caller against `ADMIN_IDS`; callback data uses the `admin_help:` namespace. The Help Center does not display credentials or secret values.
+- Category pages provide command usage and descriptions, with navigation back to the Help Center or the SIN DISTRICT menu.
+- Shared keyboard helpers in `keyboard_layout.py` arrange two-column and single-column rows. Telegram still determines button width from each label and the client viewport.
+- Welcome, SIN DISTRICT, LIST VIP, checkout, Force Subscribe, support-report, and Help Center layouts use the shared builders. BORONG VIP uses one button per row; multi-select, selected/unselected styles, clear, checkout, and back actions remain intact.
+- If a configured menu banner cannot be sent, the menu falls back to a text message. The Help Center itself does not depend on banner configuration.
+
+## Admin Help Center and keyboard layout
+
+- Run `/help` from the bot's private chat as a configured admin. The command catalogue is not shown in groups.
+- The Help Center builds its category pages from the application's registered command handlers, so unregistered commands are omitted.
+- Help callbacks use the `admin_help:` namespace and re-check the current Telegram user against `ADMIN_IDS` on every interaction.
+- Text and photo-caption messages are edited with the matching Telegram method; the Help Center does not depend on configured banners.
+- Shared keyboard layout helpers are in `keyboard_layout.py`. BORONG VIP uses one button per row and retains multi-select, clear, checkout, and back actions.
+
+
+### Supported media and private-chat-only uploads
+
+File Share accepts Telegram photos, videos, animations/GIFs, audio, voice messages, round video notes, stickers, and documents (including arbitrary file extensions such as ZIP, PDF, APK, and archives). Links redeliver media using its matching Telegram media type; sticker and video-note messages are sent without captions because Telegram does not support captions for those methods.
+
+**Important:** upload and batch-link creation are accepted only in the bot's private chat. Messages sent in groups or supergroups are ignored and are never forwarded to the storage channel or indexed, even if SIN FILESHARE is an administrator in that group. Use the bot's private chat to create links.

@@ -9,6 +9,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 import sin_batch
+import sin_media
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler,
     ContextTypes, MessageHandler, filters,
@@ -46,62 +47,9 @@ def is_admin(update: Update) -> bool:
 
 
 def welcome_keyboard() -> InlineKeyboardMarkup:
-    """Two vertical support links shown only on the plain /start welcome."""
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("REPORT BUG", url="https://t.me/sinserviceorder")],
-        [InlineKeyboardButton("HELP / SUPPORT", url="https://t.me/sinserviceorder")],
-    ])
-
-
-def build_admin_help_text() -> str:
-    """Only commands installed by sin_admin plus core handlers."""
-    return (
-        "<b>SIN - FILE SHARE | ADMIN HELP</b>\n\n"
-        "<b>1. User Management</b>\n"
-        "/users [PAGE] — Daftar pengguna.\n/userinfo &lt;USER_ID&gt; — Detail pengguna.\n"
-        "/ban &lt;USER_ID&gt; — Blokir pengguna.\n/unban &lt;USER_ID&gt; — Buka blokir.\n"
-        "/banned — Daftar pengguna diblokir.\n/userstats — Statistik pengguna.\n\n"
-        "<b>2. File Management</b>\n"
-        "/files [PAGE] — Daftar file.\n/fileinfo &lt;FILE_ID&gt; — Detail file.\n"
-        "/searchfile &lt;QUERY&gt; — Cari file.\n/deletefile &lt;FILE_ID&gt; — Hapus indeks file dengan konfirmasi.\n"
-        "/storage — Informasi storage.\n/cleanup — Pembersihan aman.\n"
-        "/createbatch — Mulai upload multi-file.\n/batches [PAGE] — Daftar batch.\n"
-        "/batchinfo &lt;BATCH_ID&gt; — Detail batch.\n/deletebatch &lt;BATCH_ID&gt; — Nonaktifkan batch.\n"
-        "/searchbatch &lt;QUERY&gt; — Cari batch.\n/batch_stats — Statistik batch.\n"
-        "/setbatchlimit &lt;NUMBER&gt; — Atur batas file batch.\n\n"
-        "<b>3. Force Subscribe Management</b>\n"
-        "/addchannel &lt;CHAT_ID&gt; — Tambah channel wajib.\n/delchannel &lt;CHAT_ID&gt; — Hapus channel wajib.\n"
-        "/channels — Daftar channel wajib.\n/testchannels — Uji akses bot.\n\n"
-        "<b>4. Broadcast Management</b>\n"
-        "/broadcast &lt;TEXT&gt; — Siapkan broadcast teks dengan konfirmasi.\n"
-        "/broadcaststats — Statistik broadcast terakhir.\n/cancelbroadcast — Batalkan broadcast berjalan.\n\n"
-        "<b>5. Bot Configuration</b>\n"
-        "/setwelcome &lt;TEXT&gt; — Atur welcome message.\n/getwelcome — Lihat welcome aktif.\n"
-        "/setlogchannel &lt;CHAT_ID&gt; — Simpan ID channel log.\n/setmaintenance &lt;ON/OFF&gt; — Mode maintenance.\n"
-        "/botinfo — Informasi bot.\n\n"
-        "<b>6. Statistics &amp; Monitoring</b>\n"
-        "/stats — Statistik keseluruhan.\n/uptime — Durasi bot aktif.\n/ping — Respons bot.\n"
-        "/system — CPU/RAM jika psutil tersedia.\n/activity — Ringkasan aktivitas.\n/logs — Info log hosting.\n\n"
-        "<b>7. Maintenance &amp; Database</b>\n"
-        "/backup — Buat dan kirim backup SQLite.\n/dbstats — Statistik database.\n"
-        "/dbcheck — Integrity check.\n/health — Pemeriksaan kesehatan.\n\n"
-        "<b>8. Payment Gateway (Sandbox)</b>\n"
-        "/kipaytest &lt;AMOUNT&gt; — Buat QRIS sandbox untuk pengujian admin.\n"
-        "/kipaystatus &lt;TRX_ID&gt; — Periksa status transaksi sandbox.\n"
-        "/kipaysimulate &lt;TRX_ID&gt; — Simulasikan pembayaran sandbox."
-    )
-
-async def admin_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not is_admin(update):
-        await update.effective_message.reply_text(
-            "⛔ Command /help ini hanya tersedia untuk admin."
-        )
-        return
-    await update.effective_message.reply_text(
-        build_admin_help_text(),
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
+    """Build the three-button welcome menu from the dedicated welcome module."""
+    from sin_welcome import welcome_keyboard as build_welcome_keyboard
+    return build_welcome_keyboard()
 
 
 async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -110,36 +58,44 @@ async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if not channels:
         return True
 
-    try:
-        results = await check_all_subscriptions(
-            context.bot, update.effective_user.id, channels
-        )
-    except TelegramError:
-        logger.exception("Force Subscribe check failed; access denied")
-        message = (
-            "⚠️ <b>Subscription check is temporarily unavailable.</b>\n"
-            "Please try again shortly. Access remains locked until verification succeeds."
-        )
-        if update.callback_query:
-            await update.callback_query.answer(
-                "Pemeriksaan gagal. Coba lagi nanti.", show_alert=True
-            )
-        elif update.effective_message:
-            await update.effective_message.reply_text(
-                message, parse_mode=ParseMode.HTML
-            )
-        return False
-
+    results = await check_all_subscriptions(
+        context.bot, update.effective_user.id, channels
+    )
     missing = [channel for channel, joined in results if not joined]
-    if missing:
-        if update.callback_query:
-            await update.callback_query.answer(
-                "Kamu belum bergabung ke semua channel wajib.", show_alert=True
+    unavailable = [channel for channel in missing if channel.get("_check_error")]
+
+    if update.callback_query:
+        # Rebuild this message using this Telegram user's fresh membership results.
+        try:
+            await update.callback_query.edit_message_reply_markup(
+                reply_markup=subscription_keyboard(results)
             )
-        elif update.effective_message:
+        except TelegramError:
+            logger.exception("Could not refresh Force Subscribe keyboard")
+        if missing:
+            # Keep the Force Subscribe page in sync with the latest per-channel result.
+            try:
+                await update.callback_query.edit_message_text(
+                    text=subscription_message(results),
+                    reply_markup=subscription_keyboard(results),
+                    parse_mode=ParseMode.HTML,
+                )
+            except TelegramError:
+                logger.exception("Could not refresh Force Subscribe status text")
+            if unavailable:
+                alert = "Status beberapa channel gagal diperiksa. Coba lagi sebentar."
+            else:
+                names = ", ".join(channel["title"] for channel in missing[:4])
+                alert = f"Belum bergabung: {names}"
+            await update.callback_query.answer(alert, show_alert=True)
+            return False
+        return True
+
+    if missing:
+        if update.effective_message:
             await update.effective_message.reply_text(
-                subscription_message(missing),
-                reply_markup=subscription_keyboard(missing),
+                subscription_message(results),
+                reply_markup=subscription_keyboard(results),
                 parse_mode=ParseMode.HTML,
             )
         return False
@@ -240,6 +196,35 @@ async def test_channels(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
+# ================= CONTENT PROTECTION =================
+async def setprotection(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        await update.effective_message.reply_text("⛔ Khusus admin.")
+        return
+    if len(context.args) != 1 or context.args[0].lower() not in {"on", "off"}:
+        await update.effective_message.reply_text(
+            "Format: /setprotection <ON/OFF>\nContoh: /setprotection on"
+        )
+        return
+    enabled = context.args[0].lower() == "on"
+    storage.set_setting("protect_content", "ON" if enabled else "OFF")
+    state = "AKTIF" if enabled else "NONAKTIF"
+    await update.effective_message.reply_text(
+        f"🔒 Perlindungan konten berhasil {state.lower()}. "
+        "Pengaturan berlaku untuk pengiriman file berikutnya, termasuk file batch."
+    )
+
+
+async def protection_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        await update.effective_message.reply_text("⛔ Khusus admin.")
+        return
+    enabled = storage.get_setting("protect_content", "OFF") == "ON"
+    await update.effective_message.reply_text(
+        "🔒 Perlindungan konten: " + ("AKTIF" if enabled else "NONAKTIF")
+    )
+
+
 # ================= /START =================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     storage.register_user(update.effective_user)
@@ -292,22 +277,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⏳ Fetching your file...")
         chat_id = update.effective_chat.id
         try:
-            if data["file_type"] == "photo":
-                sent = await context.bot.send_photo(
-                    chat_id, data["file_id"], caption=data["caption"]
-                )
-            elif data["file_type"] == "video":
-                sent = await context.bot.send_video(
-                    chat_id, data["file_id"], caption=data["caption"]
-                )
-            elif data["file_type"] == "audio":
-                sent = await context.bot.send_audio(
-                    chat_id, data["file_id"], caption=data["caption"]
-                )
-            else:
-                sent = await context.bot.send_document(
-                    chat_id, data["file_id"], caption=data["caption"]
-                )
+            sent = await sin_media.send_media(
+                context.bot, chat_id, data["file_id"], data["file_type"],
+                caption=data["caption"],
+                protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+            )
             await context.bot.send_message(
                 chat_id,
                 "⚠️ <b>SECURITY NOTICE</b>\n\n"
@@ -324,31 +298,41 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    welcome_text = storage.get_setting("welcome_text") or (
-        "Halo, selamat datang di SIN - FILE SHARE!\n\n"
-        "Nikmati layanan berbagi file melalui Telegram dengan mudah, cepat, dan praktis.\n\n"
-        "Gunakan bot ini untuk mengakses file yang dibagikan melalui link SIN - FILE SHARE.\n\n"
-        "Jika menemukan kendala atau bug, silakan hubungi layanan support kami.\n\n"
-        "Selamat menggunakan SIN - FILE SHARE!"
-    )
-    await update.message.reply_text(welcome_text, reply_markup=welcome_keyboard())
+    # Plain /start always opens the welcome landing page. FileShare deep
+    # links continue to be handled by the original delivery path above.
+    from sin_welcome import show_welcome
+    await show_welcome(update, context)
 
 
 # ================= FILE UPLOAD =================
 async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    if not msg:
+        return
+
+    # FileShare creation is intentionally private-chat only. Being an admin in
+    # a group must never cause group media to be indexed or forwarded to storage.
+    if update.effective_chat.type != "private":
+        return
+
+    media, file_type = sin_media.get_media(msg)
+    if not media:
+        return
+
     storage.register_user(update.effective_user)
     user_record = storage.get_user(update.effective_user.id)
     if user_record and user_record["is_banned"]:
-        await update.effective_message.reply_text("⛔ Akun kamu diblokir dari penggunaan bot.")
+        await msg.reply_text("⛔ Akun kamu diblokir dari penggunaan bot.")
         return
     if storage.get_setting("maintenance", "OFF") == "ON" and not is_admin(update):
-        await update.effective_message.reply_text("🛠 Bot sedang maintenance.")
+        await msg.reply_text("🛠 Bot sedang maintenance.")
         return
-    if not await subscription_gate(update, context):
-        return
+    if context.user_data.get("sin_pending_banner"):
+        import sin_banners
+        if file_type == "photo" and await sin_banners.receive_banner_photo(update, context):
+            return
 
-    msg = update.effective_message
-    if not (msg.photo or msg.video or msg.document or msg.audio):
+    if not await subscription_gate(update, context):
         return
 
     if context.user_data.get("sin_batch_upload") is not None:
@@ -358,21 +342,12 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
     status = await msg.reply_text("⏳ Uploading & securing your file...")
     try:
         forwarded = await msg.forward(chat_id=CHANNEL_ID)
-        if forwarded.photo:
-            file_id, file_type = forwarded.photo[-1].file_id, "photo"
-        elif forwarded.video:
-            file_id, file_type = forwarded.video.file_id, "video"
-        elif forwarded.audio:
-            file_id, file_type = forwarded.audio.file_id, "audio"
-        elif forwarded.document:
-            file_id, file_type = forwarded.document.file_id, "document"
-        else:
-            raise ValueError("Unsupported Telegram media type")
-
+        stored_media, stored_type = sin_media.get_media(forwarded)
+        if not stored_media:
+            raise ValueError("Telegram media type is not supported for storage")
         code = secrets.token_urlsafe(9)
-        media = msg.document or msg.video or msg.audio or (msg.photo[-1] if msg.photo else None)
         storage.save_file(
-            code, file_id, file_type, forwarded.caption,
+            code, stored_media.file_id, stored_type, forwarded.caption,
             owner_id=update.effective_user.id,
             file_name=getattr(media, "file_name", None),
             file_size=getattr(media, "file_size", None),
@@ -444,14 +419,11 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
             await query.edit_message_text("❌ Link file tidak ditemukan atau sudah tidak tersedia.")
             return
         try:
-            if data["file_type"] == "photo":
-                sent = await context.bot.send_photo(query.message.chat_id, data["file_id"], caption=data["caption"])
-            elif data["file_type"] == "video":
-                sent = await context.bot.send_video(query.message.chat_id, data["file_id"], caption=data["caption"])
-            elif data["file_type"] == "audio":
-                sent = await context.bot.send_audio(query.message.chat_id, data["file_id"], caption=data["caption"])
-            else:
-                sent = await context.bot.send_document(query.message.chat_id, data["file_id"], caption=data["caption"])
+            sent = await sin_media.send_media(
+                context.bot, query.message.chat_id, data["file_id"], data["file_type"],
+                caption=data["caption"],
+                protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+            )
             await context.bot.send_message(
                 query.message.chat_id,
                 "✅ Subscription verified. File berhasil dikirim.",
@@ -533,17 +505,30 @@ async def kipaystatus(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("Transaksi tidak ditemukan di database SIN.")
         return
     try:
-        latest = await get_gateway().get_transaction(trx_id)
-        if int(latest.get("amount") or 0) != int(local["amount"]):
-            await update.effective_message.reply_text("⚠️ Nominal transaksi tidak cocok. Status lokal tidak diubah.")
-            return
-        payment_store.update_payment_status(trx_id, latest)
+        import sin_district
+        district_order = sin_district.get_order(local["order_ref"])
+        if district_order:
+            refreshed = await sin_district.refresh_order_payment(context.application, local["order_ref"])
+            latest = payment_store.get_payment_by_trx(trx_id)
+            display_status = latest["status"]
+            amount = int(latest["amount"])
+        else:
+            response = await get_gateway().get_transaction(trx_id)
+            latest_response = response.get("transaction") if isinstance(response, dict) else None
+            latest_response = latest_response if isinstance(latest_response, dict) else response
+            if int(latest_response.get("amount") or 0) != int(local["amount"]):
+                await update.effective_message.reply_text("⚠️ Nominal transaksi tidak cocok. Status lokal tidak diubah.")
+                return
+            payment_store.update_payment_status(trx_id, latest_response)
+            display_status = str(latest_response.get("status") or "unknown")
+            amount = int(latest_response.get("amount") or 0)
         await update.effective_message.reply_text(
-            f"Transaksi: {trx_id}\nStatus KiPay: {latest.get('status')}\n"
-            f"Nominal: Rp{int(latest.get('amount') or 0):,}\n"
+            f"Transaksi: {trx_id}\nStatus KiPay: {display_status}\n"
+            f"Nominal: Rp{amount:,}\n"
             f"Status lokal: {payment_store.get_payment_by_trx(trx_id)['status']}"
         )
-    except KipayError:
+    except (KipayError, ValueError):
+
         logger.exception("KiPay status lookup failed for %s", trx_id)
         await update.effective_message.reply_text("❌ Gagal mengecek status ke KiPay.")
 
@@ -624,7 +609,8 @@ def main():
     app.add_handler(CommandHandler("delchannel", del_channel))
     app.add_handler(CommandHandler("channels", list_channels))
     app.add_handler(CommandHandler("testchannels", test_channels))
-    app.add_handler(CommandHandler("help", admin_help))
+    app.add_handler(CommandHandler("setprotection", setprotection))
+    app.add_handler(CommandHandler("protection", protection_status))
     app.add_handler(CommandHandler("createbatch", createbatch))
     app.add_handler(CommandHandler("kipaytest", kipaytest))
     app.add_handler(CommandHandler("kipaystatus", kipaystatus))
@@ -632,12 +618,23 @@ def main():
     app.add_handler(CallbackQueryHandler(batch_upload_callback, pattern=r"^sin_batch_(?:add|finish|cancel)$"))
     import sin_admin
     sin_admin.register(app)
+    import sin_banners
+    sin_banners.register(app)
+    import sin_district
+    sin_district.register(app)
+    import sin_product_admin
+    sin_product_admin.register(app)
+    import sin_welcome
+    sin_welcome.register(app)
+    import admin_help_center
+    admin_help_center.register(app)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(
         check_subscription_callback, pattern="^sin_check_subscription$"
     ))
     app.add_handler(MessageHandler(
-        filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.Document.ALL,
+        filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.Document.ALL
+        | filters.ANIMATION | filters.VOICE | filters.VIDEO_NOTE | filters.Sticker.ALL,
         handle_upload,
     ))
 
