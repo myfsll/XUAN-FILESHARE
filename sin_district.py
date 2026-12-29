@@ -3,6 +3,7 @@
 This module is additive: it uses the existing SQLite connection and leaves FileShare
 tables and handlers untouched.
 """
+import asyncio
 import html
 import logging
 import os
@@ -23,6 +24,7 @@ from payment.factory import get_gateway
 from payment.kipay import KipayError
 
 logger = logging.getLogger("sin-district")
+_MENU_LOCKS = {}
 CART_KEY = "district_cart"
 INVITE_TTL = max(300, int(os.getenv("DISTRICT_INVITE_TTL", "86400")))
 PAYMENT_TTL_MINUTES = max(5, int(os.getenv("DISTRICT_PAYMENT_TTL_MINUTES", "15")))
@@ -797,14 +799,14 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
             raise
 
 
-async def show_shop_menu(update, context, edit=False):
+async def _show_shop_menu_locked(update, context, edit=False):
     """Render the main menu and recover safely from stale Telegram message IDs."""
     first_name = getattr(update.effective_user, "first_name", None) or "teman"
     safe_name = html.escape(str(first_name), quote=True)
     text = (
-        f"Halo, {safe_name} ! ✨\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
-        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\\n"
+        f"Halo, {safe_name} ! ✨\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
         "━━━━━━━━━━━━━━━━━━━━\\n"
         "Enjoy ya !!! 💗"
     )
@@ -812,6 +814,9 @@ async def show_shop_menu(update, context, edit=False):
     markup = _main_keyboard()
     chat_id = update.effective_chat.id
     user_id = update.effective_user.id if update.effective_user else None
+    logger.info("USER_DATA_PROCESSED user_id=%s chat_id=%s", user_id, chat_id)
+    logger.info("WELCOME_MESSAGE_BUILT user_id=%s chat_id=%s literal_backslash_n=%s literal_slash_n=%s", user_id, chat_id, "\\\\n" in text, "/n" in text)
+    logger.info("MAIN_MENU_KEYBOARD_BUILT user_id=%s chat_id=%s button_count=%s", user_id, chat_id, sum(len(row) for row in markup.inline_keyboard))
     user_data = getattr(context, "user_data", None)
 
     # user_data is process-local. SQLite survives restarts and is scoped to
@@ -819,6 +824,7 @@ async def show_shop_menu(update, context, edit=False):
     previous = get_menu_message(user_id, chat_id) if user_id is not None else None
     if previous and int(previous.get("message_id") or 0) > 0:
         try:
+            logger.info("MAIN_MENU_SEND_ATTEMPT mode=edit user_id=%s chat_id=%s message_id=%s", user_id, chat_id, previous["message_id"])
             if previous.get("is_photo"):
                 rendered = await context.bot.edit_message_caption(
                     chat_id=chat_id, message_id=previous["message_id"],
@@ -836,11 +842,12 @@ async def show_shop_menu(update, context, edit=False):
                     "chat_id": chat_id, "message_id": message_id,
                     "is_photo": bool(previous.get("is_photo")),
                 }
-            logger.info("SIN DISTRICT menu edited user_id=%s chat_id=%s message_id=%s",
-                        user_id, chat_id, message_id)
+            logger.info("MAIN_MENU_SEND_SUCCESS mode=edit user_id=%s chat_id=%s message_id=%s", user_id, chat_id, message_id)
+            logger.info("MAIN_MENU_MESSAGE_ID_SAVED user_id=%s chat_id=%s message_id=%s", user_id, chat_id, message_id)
             return rendered
         except TelegramError as exc:
             if "message is not modified" in str(exc).lower():
+                logger.info("MAIN_MENU_SEND_SUCCESS mode=unchanged user_id=%s chat_id=%s message_id=%s", user_id, chat_id, previous["message_id"])
                 logger.info("SIN DISTRICT menu already current user_id=%s chat_id=%s message_id=%s",
                             user_id, chat_id, previous["message_id"])
                 if user_data is not None:
@@ -853,11 +860,16 @@ async def show_shop_menu(update, context, edit=False):
                     photo=[True] if previous.get("is_photo") else None,
                 )
             logger.warning(
+                "MAIN_MENU_SEND_FAILED mode=edit user_id=%s chat_id=%s message_id=%s exception=%s error=%s; sending replacement",
+                user_id, chat_id, previous.get("message_id"), type(exc).__name__, str(exc),
+            )
+            logger.warning(
                 "Stored SIN DISTRICT menu is unusable; sending replacement "
                 "user_id=%s chat_id=%s message_id=%s error=%s",
                 user_id, chat_id, previous.get("message_id"), exc,
             )
 
+    logger.info("MAIN_MENU_SEND_ATTEMPT mode=new user_id=%s chat_id=%s", user_id, chat_id)
     try:
         rendered = await sin_banners.send_page(context.bot, chat_id, "district", text, markup)
     except Exception:
@@ -866,17 +878,31 @@ async def show_shop_menu(update, context, edit=False):
         rendered = await context.bot.send_message(
             chat_id=chat_id, text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
         )
+    if not rendered or not getattr(rendered, "message_id", None):
+        logger.error("MAIN_MENU_SEND_FAILED user_id=%s chat_id=%s exception=MissingMessage message=Telegram send returned no message_id", user_id, chat_id)
+        raise RuntimeError("Telegram did not return a message_id for the SIN DISTRICT menu")
     if rendered and getattr(rendered, "message_id", None):
         is_photo = bool(getattr(rendered, "photo", None))
         save_menu_message(user_id, chat_id, rendered.message_id, is_photo)
+        logger.info("MAIN_MENU_MESSAGE_ID_SAVED user_id=%s chat_id=%s message_id=%s", user_id, chat_id, rendered.message_id)
         if user_data is not None:
             user_data["sin_district_menu"] = {
                 "chat_id": chat_id, "message_id": rendered.message_id, "is_photo": is_photo,
             }
-    logger.info("SIN DISTRICT menu sent user_id=%s chat_id=%s message_id=%s photo=%s",
+    logger.info("MAIN_MENU_SEND_SUCCESS mode=new user_id=%s chat_id=%s message_id=%s photo=%s",
                 user_id, chat_id, getattr(rendered, "message_id", None),
                 bool(getattr(rendered, "photo", None)))
     return rendered
+
+async def show_shop_menu(update, context, edit=False):
+    """Serialize menu rendering per user/chat to prevent duplicate concurrent /start sends."""
+    user_id = update.effective_user.id if update.effective_user else 0
+    chat_id = update.effective_chat.id
+    key = (int(user_id), int(chat_id))
+    lock = _MENU_LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        return await _show_shop_menu_locked(update, context, edit)
+
 
 async def show_home(update, context, edit=False):
     """Backward-compatible alias for the SIN DISTRICT shop menu."""
