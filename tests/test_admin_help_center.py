@@ -30,12 +30,11 @@ class AdminHelpCenterTests(unittest.TestCase):
             .job_queue(None)
             .build()
         )
-        import sin_admin, sin_banners, sin_district, sin_welcome
+        import sin_admin, sin_banners, sin_district
         from payment import testimonials
         sin_admin.register(self.app)
         sin_banners.register(self.app)
         sin_district.register(self.app)
-        sin_welcome.register(self.app)
         testimonials.register(self.app)
         for name in ("addchannel", "delchannel", "channels", "testchannels",
                      "kipaytest", "kipaystatus", "kipaysimulate"):
