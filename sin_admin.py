@@ -6,7 +6,8 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
+from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.error import TelegramError, RetryAfter
 from telegram.ext import CommandHandler, CallbackQueryHandler
 
