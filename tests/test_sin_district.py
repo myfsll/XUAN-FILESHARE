@@ -391,6 +391,22 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
         send.assert_not_awaited()
 
+    async def test_submenu_edit_error_sends_replacement_message(self):
+        from telegram.error import BadRequest
+        message = SimpleNamespace(
+            text="SUBMENU", caption=None, photo=None, video=None, document=None,
+            chat_id=12345, message_id=654,
+            edit_text=AsyncMock(side_effect=BadRequest("Message can't be edited")),
+        )
+        replacement = SimpleNamespace(message_id=777)
+        bot = SimpleNamespace(send_message=AsyncMock(return_value=replacement))
+        query = SimpleNamespace(message=message, get_bot=lambda: bot)
+        result = await sin_district._edit_message(
+            query, "<b>SIN DISTRICT</b>", reply_markup=sin_district._main_keyboard()
+        )
+        self.assertEqual(result.message_id, 777)
+        bot.send_message.assert_awaited_once()
+
 class DistrictCancellationCallbackTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
