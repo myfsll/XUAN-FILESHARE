@@ -5,7 +5,10 @@ The existing SIN DISTRICT keyboard and navigation are deliberately untouched.
 import html
 import string
 import sqlite3
+import re
 
+from telegram.constants import ParseMode
+from telegram.error import TelegramError
 import sin_fileshare_db as db
 from telegram.ext import CommandHandler
 
@@ -15,6 +18,32 @@ DEFAULT_WELCOME = (
 )
 MAX_WELCOME_UTF16 = 900
 
+
+async def send_welcome(bot, chat_id, user):
+    """Send the configured welcome independently; never block the main menu."""
+    rendered = render_welcome(user)
+    try:
+        return await bot.send_message(
+            chat_id=chat_id, text=rendered, parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
+    except TelegramError:
+        # Invalid custom HTML must not prevent the user from receiving the menu.
+        plain = html.unescape(re.sub(r"<[^>]*>", "", rendered))
+        if plain.strip() and plain != rendered:
+            try:
+                return await bot.send_message(
+                    chat_id=chat_id, text=plain,
+                    disable_web_page_preview=True,
+                )
+            except TelegramError:
+                pass
+        # A send failure is intentionally contained so /start can continue.
+        import logging
+        logging.getLogger("sin-file-share").exception(
+            "Welcome message could not be sent chat_id=%s", chat_id
+        )
+        return None
 
 def _admin(update):
     import bot
