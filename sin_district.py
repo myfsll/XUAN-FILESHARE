@@ -885,12 +885,21 @@ async def _show_shop_menu_locked(update, context, edit=False):
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new user_id=%s chat_id=%s", user_id, chat_id)
     try:
         rendered = await sin_banners.send_page(context.bot, chat_id, "district", text, markup)
-    except Exception:
-        logger.exception("SIN DISTRICT banner/menu send failed; retrying plain text user_id=%s chat_id=%s",
-                         user_id, chat_id)
-        rendered = await context.bot.send_message(
-            chat_id=chat_id, text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
+    except Exception as exc:
+        logger.exception(
+            "MAIN_MENU_SEND_FAILED mode=banner user_id=%s chat_id=%s exception=%s error=%s; retrying plain text",
+            user_id, chat_id, type(exc).__name__, str(exc),
         )
+        try:
+            rendered = await context.bot.send_message(
+                chat_id=chat_id, text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
+            )
+        except Exception as fallback_exc:
+            logger.exception(
+                "MAIN_MENU_SEND_FAILED mode=plain_text user_id=%s chat_id=%s exception=%s error=%s",
+                user_id, chat_id, type(fallback_exc).__name__, str(fallback_exc),
+            )
+            raise
     if not rendered or not getattr(rendered, "message_id", None):
         logger.error("MAIN_MENU_SEND_FAILED user_id=%s chat_id=%s exception=MissingMessage message=Telegram send returned no message_id", user_id, chat_id)
         raise RuntimeError("Telegram did not return a message_id for the SIN DISTRICT menu")
