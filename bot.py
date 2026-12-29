@@ -10,6 +10,7 @@ from telegram.constants import ParseMode
 from telegram.error import TelegramError
 import sin_batch
 import sin_media
+import codex_fileshare
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler,
     ContextTypes, MessageHandler, filters,
@@ -234,10 +235,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("🛠 Bot sedang maintenance. Silakan coba lagi nanti.")
         return
     if context.args:
-        if context.args[0].startswith("b_"):
-            context.user_data["pending_batch_token"] = context.args[0]
+        token = context.args[0]
+        if token.startswith("b_"):
+            context.user_data["pending_batch_token"] = token
+            context.user_data.pop("pending_codex_message_ids", None)
+            context.user_data.pop("pending_file_code", None)
         else:
-            context.user_data["pending_file_code"] = context.args[0]
+            message_ids = codex_fileshare.parse_message_link(token, CHANNEL_ID)
+            if message_ids:
+                context.user_data["pending_codex_message_ids"] = message_ids
+                context.user_data.pop("pending_file_code", None)
+            else:
+                context.user_data["pending_file_code"] = token
+                context.user_data.pop("pending_codex_message_ids", None)
     if not await subscription_gate(update, context):
         return
 
@@ -266,6 +276,31 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             failure_note = "\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
             await update.message.reply_text(f"✅ Batch selesai. Berhasil: {delivered}; gagal: {failed}." + failure_note)
             return
+
+        codex_ids = context.user_data.pop("pending_codex_message_ids", None)
+        if codex_ids:
+            await update.message.reply_text("⏳ Menyiapkan file kamu...")
+            delivered = failed = 0
+            for message_id in codex_ids:
+                try:
+                    copied = await context.bot.copy_message(
+                        chat_id=update.effective_chat.id,
+                        from_chat_id=CHANNEL_ID,
+                        message_id=message_id,
+                        protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+                    )
+                    asyncio.create_task(auto_delete(context, update.effective_chat.id, copied.message_id))
+                    delivered += 1
+                except TelegramError:
+                    failed += 1
+                    logger.exception("CodeXBotz-compatible storage copy failed message_id=%s", message_id)
+            if failed:
+                await update.message.reply_text(
+                    f"⚠️ Pengiriman selesai. Berhasil: {delivered}; gagal: {failed}. "
+                    "Pastikan pesan storage masih tersedia dan bot memiliki akses."
+                )
+            return
+
         context.user_data.pop("pending_file_code", None)
         data = storage.get_file(code)
         if not data:
@@ -375,7 +410,10 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not username:
             me = await context.bot.get_me()
             username = me.username
-        link = f"https://t.me/{username}?start={code}"
+        # Use the CodeXBotz get-<encoded channel message id> deep-link format.
+        # The original SQLite code remains stored for old links and batch references.
+        share_token = codex_fileshare.build_message_link(forwarded.message_id, CHANNEL_ID)
+        link = f"https://t.me/{username}?start={share_token}"
         await status.edit_text(
             "✅ <b>Reusable File Link Generated</b>\n\n"
             f"🔗 <b>Share Link:</b>\n<code>{link}</code>\n\n"
@@ -403,6 +441,28 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
     if not await subscription_gate(update, context):
         return
     await query.answer()
+
+    codex_ids = context.user_data.pop("pending_codex_message_ids", None)
+    if codex_ids:
+        delivered = failed = 0
+        for message_id in codex_ids:
+            try:
+                copied = await context.bot.copy_message(
+                    chat_id=query.message.chat_id,
+                    from_chat_id=CHANNEL_ID,
+                    message_id=message_id,
+                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
+                )
+                asyncio.create_task(auto_delete(context, query.message.chat_id, copied.message_id))
+                delivered += 1
+            except TelegramError:
+                failed += 1
+                logger.exception("CodeXBotz-compatible delivery after subscription failed message_id=%s", message_id)
+        summary = f"✅ File berhasil dikirim: {delivered}."
+        if failed:
+            summary += f" Gagal: {failed}; pastikan pesan storage tersedia."
+        await query.edit_message_text(summary)
+        return
 
     batch_token = context.user_data.pop("pending_batch_token", None)
     if batch_token:
