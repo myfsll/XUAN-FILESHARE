@@ -769,10 +769,10 @@ async def show_shop_menu(update, context, edit=False):
     first_name = getattr(update.effective_user, "first_name", None) or "teman"
     safe_name = html.escape(str(first_name), quote=True)
     text = (
-        f"Halo, {safe_name} ! ✨\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
-        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
+        f"Halo, {safe_name} ! ✨\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
         "Enjoy ya !!! 💗"
     )
     import sin_banners
