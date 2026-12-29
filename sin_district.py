@@ -526,8 +526,12 @@ async def refresh_order_payment(application, order_ref):
         latest = response
     if not isinstance(latest, dict):
         raise KipayError("Respons status KiPay tidak valid.")
+    if str(latest.get("trx_id") or "") != str(payment["trx_id"]):
+        raise KipayError("ID transaksi dari KiPay tidak cocok; status pesanan tidak diubah.")
     if int(latest.get("amount") or 0) != int(payment["amount"]):
         raise KipayError("Nominal transaksi tidak cocok; status pesanan tidak diubah.")
+    if str(latest.get("note") or "") != str(order_ref):
+        raise KipayError("Referensi order dari KiPay tidak cocok; status pesanan tidak diubah.")
     status = str(latest.get("status") or "").lower()
     if status not in {"pending", "paid", "expired"}:
         raise KipayError("Status transaksi dari KiPay tidak dikenali.")
@@ -972,7 +976,10 @@ async def _checkout_listvip(query, context, product_id, session_token):
                 [_button("MENU TOKO", "district:menu", "danger")],
             ])
         else:
-            message = "Pembayaran belum berhasil dibuat. Silakan buka katalog kembali dan coba lagi."
+            message = (
+                "Pembayaran belum berhasil dibuat. Silakan coba kembali dari katalog.\n"
+                f"Detail: {html.escape(str(exc))[:250]}"
+            )
             markup = InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]])
         await _edit_message(query, message, markup)
 
