@@ -350,7 +350,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             await context.bot.send_message(
                 chat_id=chat_id,
-                text="SIN DISTRICT — DIGITAL STORE\\nPilih layanan toko yang ingin kamu gunakan.",
+                text=(
+                f"Halo, {html.escape(str(getattr(update.effective_user, 'first_name', None) or 'teman'), quote=True)} ! ✨\\n"
+                "━━━━━━━━━━━━━━━━━━━━\\n"
+                "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\\n"
+                "━━━━━━━━━━━━━━━━━━━━\\n"
+                "Enjoy ya !!! 💗"
+            ),
                 reply_markup=sin_district._main_keyboard(),
             )
             logger.info(
