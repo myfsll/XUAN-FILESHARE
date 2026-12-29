@@ -19,7 +19,8 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    async def test_plain_start_opens_welcome_menu_first(self):
+    async def test_plain_start_opens_sin_district_directly(self):
+        import sin_district
         message = SimpleNamespace(reply_text=AsyncMock())
         user = SimpleNamespace(first_name="Tester", id=44)
         update = SimpleNamespace(
@@ -28,21 +29,11 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             callback_query=None,
         )
         context = SimpleNamespace(args=[], user_data={}, bot=SimpleNamespace())
-        with patch.object(appbot.storage, "list_required_channels", return_value=[]):
+        with patch.object(appbot.storage, "list_required_channels", return_value=[]), \\
+             patch.object(sin_district, "show_shop_menu", new=AsyncMock()) as show_menu:
             await appbot.start(update, context)
-        call = message.reply_text.await_args
-        self.assertIn("WELCOME TO XUAN-FILESHARE", call.args[0])
-        keyboard = call.kwargs["reply_markup"].inline_keyboard
-        buttons = [button for row in keyboard for button in row]
-        self.assertEqual(
-            [button.callback_data for button in buttons],
-            ["welcome:district", "welcome:fileshare", "welcome:report"],
-        )
-        self.assertEqual(
-            [button.style for button in buttons],
-            ["success", "success", "success"],
-        )
-        self.assertEqual([len(row) for row in keyboard], [2, 1])
+        show_menu.assert_awaited_once_with(update, context)
+        message.reply_text.assert_not_awaited()
 
     async def test_start_deep_link_still_delivers_file_without_welcome(self):
         message = SimpleNamespace(reply_text=AsyncMock())
@@ -160,7 +151,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
         )
         command_names = (
             "addchannel", "delchannel", "channels", "testchannels",
-            "users", "ban", "broadcast", "stats", "setwelcome",
+            "users", "ban", "broadcast", "stats",
             "createbatch", "setbatchlimit", "district_addproduct",
             "district_products", "district_stock", "setbanner",
             "bannerlist", "deletebanner", "setproductbanner",
@@ -169,11 +160,11 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             "kipaysimulate", "settestichannel", "testichannel", "testimoni",
             "deltestichannel", "retrytestimoni", "backup", "dbstats",
             "dbcheck", "health", "botinfo", "uptime", "ping", "system",
-            "activity", "logs", "setmaintenance", "getwelcome",
+            "activity", "logs", "setmaintenance",
             "setlogchannel", "userinfo", "unban", "banned", "userstats",
             "setprotection", "protection", "files", "fileinfo", "searchfile",
             "deletefile", "storage", "cleanup", "batches", "batchinfo",
-            "deletebatch", "searchbatch", "batch_stats", "reports",
+            "deletebatch", "searchbatch", "batch_stats",
         )
         for name in command_names:
             app.add_handler(CommandHandler(name, lambda *_: None))
