@@ -655,9 +655,6 @@ def _main_keyboard():
         _button("RIWAYAT ORDER", "district:history", "success"),
         _button("HELP / CUSTOMER SERVICE", "district:help", "success"),
     ]).inline_keyboard)
-    rows.extend(build_single_column_keyboard([
-        _button("KEMBALI KE WELCOME", "welcome:home", "danger")
-    ]).inline_keyboard)
     return InlineKeyboardMarkup(rows)
 
 
@@ -748,7 +745,46 @@ async def show_shop_menu(update, context, edit=False):
         "Pilih layanan toko yang ingin kamu gunakan."
     )
     import sin_banners
-    await sin_banners.render_page(update, context, "district", text, _main_keyboard(), edit=edit)
+    markup = _main_keyboard()
+    chat_id = update.effective_chat.id
+    user_data = getattr(context, "user_data", None)
+
+    # Reuse the existing menu on repeated /start calls instead of sending
+    # another copy. The reference is per-user and does not affect other chats.
+    if not edit and user_data is not None:
+        previous = user_data.get("sin_district_menu")
+        if previous and previous.get("chat_id") == chat_id:
+            try:
+                if previous.get("is_photo"):
+                    await context.bot.edit_message_caption(
+                        chat_id=chat_id, message_id=previous["message_id"],
+                        caption=text, reply_markup=markup, parse_mode=ParseMode.HTML,
+                    )
+                else:
+                    await context.bot.edit_message_text(
+                        chat_id=chat_id, message_id=previous["message_id"],
+                        text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
+                    )
+                return
+            except TelegramError as exc:
+                if "message is not modified" in str(exc).lower():
+                    return
+                try:
+                    await context.bot.delete_message(
+                        chat_id=chat_id, message_id=previous["message_id"]
+                    )
+                except TelegramError:
+                    logger.info("Previous SIN DISTRICT menu is no longer editable", exc_info=True)
+
+    rendered = await sin_banners.render_page(
+        update, context, "district", text, markup, edit=edit
+    )
+    if rendered and user_data is not None:
+        user_data["sin_district_menu"] = {
+            "chat_id": chat_id,
+            "message_id": rendered.message_id,
+            "is_photo": bool(getattr(rendered, "photo", None)),
+        }
 
 
 async def show_home(update, context, edit=False):
