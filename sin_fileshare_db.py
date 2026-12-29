@@ -67,6 +67,9 @@ def init_db():
         conn.execute("""CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        # Remove only the retired custom-welcome value. Preserve every other
+        # setting and all user, product, order, payment, and File Share records.
+        conn.execute("DELETE FROM settings WHERE key='welcome_message'")
         conn.execute("""CREATE TABLE IF NOT EXISTS delivery_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, file_code TEXT,
             batch_id TEXT, success INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
