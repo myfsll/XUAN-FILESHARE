@@ -1,7 +1,8 @@
 """Reusable multi-file batch upload and delivery helpers."""
 import asyncio
 import secrets
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
+from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
 from telegram.error import TelegramError, RetryAfter
 import sin_fileshare_db as db
