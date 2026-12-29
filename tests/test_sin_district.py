@@ -141,6 +141,7 @@ class DistrictStoreTests(unittest.TestCase):
         gateway = SimpleNamespace(get_transaction=AsyncMock(return_value={
             "trx_id": "SBX-DISTRICT-001",
             "amount": 50000,
+            "note": order["order_ref"],
             "status": "paid",
         }))
         application = SimpleNamespace(bot=SimpleNamespace())
