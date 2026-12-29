@@ -314,29 +314,82 @@ class DistrictStoreTests(unittest.TestCase):
 
 
 class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
-    async def test_repeated_start_reuses_the_existing_menu_message(self):
+    async def test_first_start_sends_existing_district_menu(self):
         user_data = {}
         rendered = SimpleNamespace(message_id=321, photo=None)
-        update = SimpleNamespace(effective_chat=SimpleNamespace(id=12345))
-        bot = SimpleNamespace(edit_message_text=AsyncMock(), edit_message_caption=AsyncMock())
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=12345),
+            effective_user=SimpleNamespace(id=12345),
+        )
+        bot = SimpleNamespace(send_message=AsyncMock(return_value=rendered))
         context = SimpleNamespace(user_data=user_data, bot=bot)
         import sin_banners
-        with patch.object(sin_banners, "render_page", new=AsyncMock(return_value=rendered)) as render:
-            await sin_district.show_shop_menu(update, context)
-            await sin_district.show_shop_menu(update, context)
-        render.assert_awaited_once()
-        bot.edit_message_text.assert_awaited_once()
+        with patch.object(sin_banners, "send_page", new=AsyncMock(return_value=rendered)) as send:
+            result = await sin_district.show_shop_menu(update, context)
+        send.assert_awaited_once()
+        self.assertEqual(result.message_id, 321)
         self.assertEqual(user_data["sin_district_menu"]["message_id"], 321)
 
-    async def test_repeated_start_reuses_photo_menu_caption(self):
+    async def test_repeated_start_reuses_existing_menu_message(self):
         user_data = {"sin_district_menu": {
-            "chat_id": 12345, "message_id": 654, "is_photo": True,
+            "chat_id": 12345, "message_id": 654, "is_photo": False,
         }}
-        update = SimpleNamespace(effective_chat=SimpleNamespace(id=12345))
-        bot = SimpleNamespace(edit_message_caption=AsyncMock())
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=12345),
+            effective_user=SimpleNamespace(id=12345),
+        )
+        bot = SimpleNamespace(
+            edit_message_text=AsyncMock(return_value=SimpleNamespace(message_id=654, photo=None)),
+            send_message=AsyncMock(),
+        )
         context = SimpleNamespace(user_data=user_data, bot=bot)
-        await sin_district.show_shop_menu(update, context)
-        bot.edit_message_caption.assert_awaited_once()
+        import sin_banners
+        with patch.object(sin_banners, "send_page", new=AsyncMock()) as send:
+            await sin_district.show_shop_menu(update, context)
+        bot.edit_message_text.assert_awaited_once()
+        send.assert_not_awaited()
+
+    async def test_repeated_start_after_edit_400_sends_fresh_menu(self):
+        from telegram.error import BadRequest
+        user_data = {"sin_district_menu": {
+            "chat_id": 12345, "message_id": 654, "is_photo": False,
+        }}
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=12345),
+            effective_user=SimpleNamespace(id=12345),
+        )
+        rendered = SimpleNamespace(message_id=777, photo=None)
+        bot = SimpleNamespace(
+            edit_message_text=AsyncMock(side_effect=BadRequest("Message to edit not found")),
+            send_message=AsyncMock(),
+        )
+        context = SimpleNamespace(user_data=user_data, bot=bot)
+        import sin_banners
+        with patch.object(sin_banners, "send_page", new=AsyncMock(return_value=rendered)) as send:
+            result = await sin_district.show_shop_menu(update, context)
+        send.assert_awaited_once()
+        self.assertEqual(result.message_id, 777)
+        self.assertEqual(user_data["sin_district_menu"]["message_id"], 777)
+
+    async def test_unchanged_menu_is_not_treated_as_fatal(self):
+        from telegram.error import BadRequest
+        user_data = {"sin_district_menu": {
+            "chat_id": 12345, "message_id": 654, "is_photo": False,
+        }}
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=12345),
+            effective_user=SimpleNamespace(id=12345),
+        )
+        bot = SimpleNamespace(
+            edit_message_text=AsyncMock(side_effect=BadRequest("Message is not modified")),
+            send_message=AsyncMock(),
+        )
+        context = SimpleNamespace(user_data=user_data, bot=bot)
+        import sin_banners
+        with patch.object(sin_banners, "send_page", new=AsyncMock()) as send:
+            result = await sin_district.show_shop_menu(update, context)
+        self.assertIsNone(result)
+        send.assert_not_awaited()
 
 class DistrictCancellationCallbackTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
