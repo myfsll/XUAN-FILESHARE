@@ -290,19 +290,6 @@ async def botinfo(update, context):
     await update.effective_message.reply_text(f"SIN - FILE SHARE\nPython {os.sys.version.split()[0]}\nPTB 22.8\nAdmin terkonfigurasi: {len(bot.ADMIN_IDS)}\nForce Subscribe: {len(db.list_required_channels())} channel\nMaintenance: {db.get_setting('maintenance','OFF')}\nBatch limit: {db.get_setting('batch_limit','20')}")
 
 
-async def setwelcome(update, context):
-    if await _deny(update): return
-    value = " ".join(context.args).strip()
-    if not value:
-        await update.effective_message.reply_text("Format: /setwelcome <TEKS WELCOME>"); return
-    db.set_setting("welcome_text", value)
-    await update.effective_message.reply_text("Teks welcome berhasil diperbarui. Tiga tombol layanan tetap ditampilkan.")
-
-
-async def getwelcome(update, context):
-    if await _deny(update): return
-    await update.effective_message.reply_text(db.get_setting("welcome_text") or "Halo, selamat datang di XUAN-FILESHARE!")
-
 
 async def setmaintenance(update, context):
     if await _deny(update): return
@@ -457,7 +444,7 @@ def register(app):
         "deletebatch": deletebatch, "searchbatch": searchbatch, "batch_stats": batch_stats,
         "setbatchlimit": setbatchlimit, "stats": stats, "uptime": uptime, "ping": ping,
         "system": system_info, "activity": activity, "logs": logs, "botinfo": botinfo,
-        "setwelcome": setwelcome, "getwelcome": getwelcome, "setmaintenance": setmaintenance,
+        "setmaintenance": setmaintenance,
         "setlogchannel": setlogchannel, "backup": backup, "dbstats": dbstats,
         "dbcheck": dbcheck, "health": health, "broadcast": broadcast,
         "broadcaststats": broadcaststats, "cancelbroadcast": cancelbroadcast,
