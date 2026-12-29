@@ -393,8 +393,8 @@ async def genlink(update: Update, context: ContextTypes.DEFAULT_TYPE):
     token = codex_fileshare.build_message_link(source_message_id, CHANNEL_ID)
     link = f"https://t.me/{username}?start={token}"
     await message.reply_text(
-        "✅ <b>File Share Link Generated</b>\\n\\n"
-        f"🔗 <b>Share Link:</b>\\n<code>{link}</code>",
+        "✅ <b>File Share Link Generated</b>\n\n"
+        f"🔗 <b>Share Link:</b>\n<code>{link}</code>",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
