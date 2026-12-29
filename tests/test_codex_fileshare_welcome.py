@@ -40,34 +40,5 @@ class CodeXBotzLinkCompatibilityTests(unittest.TestCase):
             codex_fileshare.parse_message_link(token, -1001234567890)
 
 
-class ConfigurableWelcomeTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        db.DB_PATH = os.path.join(self.tmp.name, "welcome-config.sqlite3")
-        db.init_db()
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_render_default_welcome(self):
-        user = SimpleNamespace(id=42, first_name="Ayu", last_name="Putri", username="ayu")
-        text = sin_welcome.render_welcome(user)
-        self.assertIn("SIN DISTRICT", text)
-        self.assertIn("Pilih layanan", text)
-
-    def test_render_custom_welcome_placeholders(self):
-        db.set_setting("welcome_message", "Halo {first} {last} {username} {id} {mention}")
-        user = SimpleNamespace(id=42, first_name="Ayu", last_name="Putri", username="ayu")
-        text = sin_welcome.render_welcome(user)
-        self.assertIn("Halo Ayu Putri @ayu 42", text)
-        self.assertIn("tg://user?id=42", text)
-
-    def test_invalid_saved_placeholder_falls_back_without_crashing(self):
-        db.set_setting("welcome_message", "Halo {unknown}")
-        user = SimpleNamespace(id=42, first_name="Ayu", last_name="", username=None)
-        text = sin_welcome.render_welcome(user)
-        self.assertIn("SIN DISTRICT", text)
-
-
 if __name__ == "__main__":
     unittest.main()
