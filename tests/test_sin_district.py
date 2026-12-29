@@ -387,9 +387,7 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
     async def test_unchanged_menu_is_not_treated_as_fatal(self):
         from telegram.error import BadRequest
         sin_district.save_menu_message(12345, 12345, 654, False)
-        user_data = {
-            "chat_id": 12345, "message_id": 654, "is_photo": False,
-        }}
+        user_data = {}
         update = SimpleNamespace(
             effective_chat=SimpleNamespace(id=12345),
             effective_user=SimpleNamespace(id=12345),
