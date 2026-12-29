@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 from io import BytesIO
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 import sin_batch
@@ -45,11 +45,6 @@ logger = logging.getLogger("sin-file-share")
 def is_admin(update: Update) -> bool:
     return bool(update.effective_user and update.effective_user.id in ADMIN_IDS)
 
-
-def welcome_keyboard() -> InlineKeyboardMarkup:
-    """Build the three-button welcome menu from the dedicated welcome module."""
-    from sin_welcome import welcome_keyboard as build_welcome_keyboard
-    return build_welcome_keyboard()
 
 
 async def subscription_gate(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
