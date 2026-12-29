@@ -70,5 +70,54 @@ class LegacyWelcomeCompatibilityTests(unittest.TestCase):
         self.assertEqual(sin_banners.get_banner("product", 100), "sample-b")
 
 
+    def test_send_welcome_falls_back_to_plain_text_for_invalid_html(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from telegram.error import TelegramError
+
+        sender = AsyncMock(side_effect=[
+            TelegramError("can't parse entities"),
+            "sent",
+        ])
+        result = asyncio.run(
+            sin_welcome.send_welcome(
+                sender, 123, type("User", (), {
+                    "first_name": "Tester", "last_name": "",
+                    "username": None, "id": 123,
+                })()
+            )
+        )
+        self.assertEqual(result, "sent")
+        self.assertEqual(sender.await_count, 2)
+        self.assertEqual(sender.await_args_list[0].kwargs["parse_mode"], "HTML")
+        self.assertNotIn("parse_mode", sender.await_args_list[1].kwargs)
+
+    def test_send_welcome_failure_is_contained(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        from telegram.error import TelegramError
+
+        sender = AsyncMock(side_effect=TelegramError("send failed"))
+        result = asyncio.run(
+            sin_welcome.send_welcome(
+                sender, 123, type("User", (), {
+                    "first_name": "Tester", "last_name": "",
+                    "username": None, "id": 123,
+                })()
+            )
+        )
+        self.assertIsNone(result)
+
+    def test_render_welcome_uses_default_when_database_read_fails(self):
+        from unittest.mock import patch
+
+        user = type("User", (), {
+            "first_name": "Tester", "last_name": "",
+            "username": None, "id": 123,
+        })()
+        with patch.object(sin_welcome.db, "get_setting", side_effect=__import__("sqlite3").OperationalError("db unavailable")):
+            self.assertIn("SIN DISTRICT", sin_welcome.render_welcome(user))
+
+
 if __name__ == "__main__":
     unittest.main()
