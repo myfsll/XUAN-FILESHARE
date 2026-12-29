@@ -415,7 +415,8 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
             bot=SimpleNamespace(send_message=AsyncMock(return_value=rendered)),
         )
         import sin_banners
-        with patch.object(sin_banners, "send_page", new=AsyncMock(return_value=rendered)) as send:
+        with patch.object(sin_district, "get_menu_message", return_value=None), \
+             patch.object(sin_banners, "send_page", new=AsyncMock(return_value=rendered)) as send:
             await sin_district.show_shop_menu(update, context)
         message_text = send.await_args.args[3]
         self.assertIn("Halo, Ayu ! ✨", message_text)
