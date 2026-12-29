@@ -22,9 +22,9 @@ CATEGORIES = {
 
     }),
     "banner": ("HELP BANNER", {
-        "setbanner": ("/setbanner <welcome|district|listvip|bulkvip>", "Meminta foto baru untuk banner menu."),
+        "setbanner": ("/setbanner <district|listvip|bulkvip>", "Meminta foto baru untuk banner menu."),
         "bannerlist": ("/bannerlist", "Menampilkan banner menu dan foto produk yang tersimpan."),
-        "deletebanner": ("/deletebanner <welcome|district|listvip|bulkvip>", "Menghapus banner menu."),
+        "deletebanner": ("/deletebanner <district|listvip|bulkvip>", "Menghapus banner menu."),
         "setproductbanner": ("/setproductbanner <PRODUCT_ID>", "Mengatur foto sampel berdasarkan ID produk."),
         "deleteproductbanner": ("/deleteproductbanner <PRODUCT_ID>", "Menghapus foto sampel produk."),
         "productbanners": ("/productbanners", "Menampilkan daftar foto sampel produk."),
@@ -61,8 +61,6 @@ CATEGORIES = {
         "system": ("/system", "Menampilkan CPU/RAM jika psutil tersedia."),
         "activity": ("/activity", "Menampilkan ringkasan aktivitas."),
         "logs": ("/logs", "Menampilkan informasi log hosting."),
-        "setwelcome": ("/setwelcome <TEXT>", "Mengubah teks sambutan."),
-        "getwelcome": ("/getwelcome", "Melihat teks sambutan aktif."),
         "setmaintenance": ("/setmaintenance <ON|OFF>", "Mengatur mode maintenance."),
         "setlogchannel": ("/setlogchannel <CHAT_ID>", "Menyimpan ID channel log; forwarding otomatis belum aktif."),
     }),
@@ -99,7 +97,6 @@ CATEGORIES = {
         "broadcast": ("/broadcast <TEXT>", "Menyiapkan broadcast teks dengan konfirmasi."),
         "broadcaststats": ("/broadcaststats", "Menampilkan hasil broadcast terakhir."),
         "cancelbroadcast": ("/cancelbroadcast", "Membatalkan broadcast berjalan."),
-        "reports": ("/reports", "Menampilkan laporan bug/CS terbaru."),
     }),
 }
 
