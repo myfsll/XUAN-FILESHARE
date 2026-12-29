@@ -55,7 +55,10 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
              patch.object(appbot.storage, "get_file", return_value=file_data), \
              patch.object(appbot, "auto_delete", new=AsyncMock()):
             await appbot.start(update, context)
-        bot.send_document.assert_awaited_once_with(44, "telegram-file-id", caption="sample", protect_content=False)
+        bot.send_document.assert_awaited_once_with(
+            chat_id=44, document="telegram-file-id",
+            caption="sample", protect_content=False,
+        )
         self.assertNotIn("Halo, selamat datang", message.reply_text.await_args.args[0])
 
     async def test_direct_file_link_remains_blocked_until_force_subscribe_passes(self):
