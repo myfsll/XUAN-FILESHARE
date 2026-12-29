@@ -4,7 +4,8 @@ import logging
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
+from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
 from telegram.error import NetworkError, TelegramError
 from telegram.ext import CommandHandler, CallbackQueryHandler
