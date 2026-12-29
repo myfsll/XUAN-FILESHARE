@@ -241,7 +241,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data.pop("pending_codex_message_ids", None)
             context.user_data.pop("pending_file_code", None)
         else:
-            message_ids = codex_fileshare.parse_message_link(token, CHANNEL_ID)
+            try:
+                message_ids = codex_fileshare.parse_message_link(token, CHANNEL_ID)
+            except ValueError:
+                await update.effective_message.reply_text(
+                    "❌ Link File Share tidak valid atau jumlah file melebihi batas."
+                )
+                return
             if message_ids:
                 context.user_data["pending_codex_message_ids"] = message_ids
                 context.user_data.pop("pending_file_code", None)
