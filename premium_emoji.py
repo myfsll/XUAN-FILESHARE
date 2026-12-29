@@ -9,6 +9,7 @@ after confirming the bot meets Telegram's eligibility requirements:
 When disabled (default), button text/callbacks/URLs remain untouched.
 """
 import os
+import re
 from telegram import InlineKeyboardButton as TelegramInlineKeyboardButton
 
 ENABLE_PREMIUM_BUTTON_ICONS = os.getenv(
@@ -106,7 +107,7 @@ def icon_for_button(text, callback_data=None):
         return None
     haystack = f"{text or ''} {callback_data or ''}".lower()
     for keywords, key in _KEYWORDS:
-        if any(word in haystack for word in keywords):
+        if any(re.search(r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])", haystack) for word in keywords):
             return PREMIUM_EMOJI.get(key)
     return None
 
