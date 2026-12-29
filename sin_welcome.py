@@ -30,7 +30,7 @@ async def send_welcome(bot, chat_id, user):
     except TelegramError:
         # Invalid custom HTML must not prevent the user from receiving the menu.
         plain = html.unescape(re.sub(r"<[^>]*>", "", rendered))
-        if plain.strip() and plain != rendered:
+        if plain.strip():
             try:
                 return await bot.send_message(
                     chat_id=chat_id, text=plain,
