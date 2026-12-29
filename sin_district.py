@@ -1461,7 +1461,7 @@ async def callback(update, context):
             context.user_data.pop("district_cart_mode", None)
             await show_shop_menu(update, context, True)
         elif action == "checkout":
-            await _render_listvip(q, q.from_user.id)
+            await _render_listvip(q, q.from_user.id, context)
         elif action == "back":
             await show_shop_menu(update, context, True)
         else:
@@ -1471,7 +1471,7 @@ async def callback(update, context):
         await q.answer()
         if action == "toggle" and len(parts) == 3 and parts[2].isdigit():
             toggle_cart_item(q.from_user.id, "bulk", int(parts[2]))
-            await _render_bulk(q, q.from_user.id)
+            await _render_bulk(q, q.from_user.id, context)
         elif action == "clear":
             clear_cart(q.from_user.id, "bulk")
             context.user_data.pop("district_voucher", None)
