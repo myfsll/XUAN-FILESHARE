@@ -44,18 +44,17 @@ class DistrictStoreTests(unittest.TestCase):
         rows = sin_district._main_keyboard().inline_keyboard
         # The long HELP / CUSTOMER SERVICE label is isolated to keep the
         # inline keyboard visually compact on narrow Telegram clients.
-        self.assertEqual([len(row) for row in rows], [2, 1, 1, 1])
+        self.assertEqual([len(row) for row in rows], [2, 1, 1])
         buttons = [button for row in rows for button in row]
         self.assertEqual([button.style for button in buttons], [
-            "success", "success", "success", "success", "danger"
+            "success", "success", "success", "success"
         ])
         self.assertEqual([button.callback_data for button in buttons], [
             "district:listvip", "district:bulk_vip", "district:history",
-            "district:help", "welcome:home"
+            "district:help"
         ])
         self.assertEqual(rows[1][0].text, "RIWAYAT ORDER")
         self.assertEqual(rows[2][0].text, "HELP / CUSTOMER SERVICE")
-        self.assertEqual(rows[3][0].text, "KEMBALI KE WELCOME")
 
     def test_bulk_vip_keyboard_is_single_column_and_preserves_multiselect_actions(self):
         products = [
@@ -312,6 +311,32 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertEqual(sin_district.get_cart_items(2001, "bulk"), {})
         # Clearing BORONG must not clear LIST VIP.
         self.assertEqual(sin_district.get_cart_items(2001, "listvip"), {str(self.product_id): 1})
+
+
+class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repeated_start_reuses_the_existing_menu_message(self):
+        user_data = {}
+        rendered = SimpleNamespace(message_id=321, photo=None)
+        update = SimpleNamespace(effective_chat=SimpleNamespace(id=12345))
+        bot = SimpleNamespace(edit_message_text=AsyncMock(), edit_message_caption=AsyncMock())
+        context = SimpleNamespace(user_data=user_data, bot=bot)
+        import sin_banners
+        with patch.object(sin_banners, "render_page", new=AsyncMock(return_value=rendered)) as render:
+            await sin_district.show_shop_menu(update, context)
+            await sin_district.show_shop_menu(update, context)
+        render.assert_awaited_once()
+        bot.edit_message_text.assert_awaited_once()
+        self.assertEqual(user_data["sin_district_menu"]["message_id"], 321)
+
+    async def test_repeated_start_reuses_photo_menu_caption(self):
+        user_data = {"sin_district_menu": {
+            "chat_id": 12345, "message_id": 654, "is_photo": True,
+        }}
+        update = SimpleNamespace(effective_chat=SimpleNamespace(id=12345))
+        bot = SimpleNamespace(edit_message_caption=AsyncMock())
+        context = SimpleNamespace(user_data=user_data, bot=bot)
+        await sin_district.show_shop_menu(update, context)
+        bot.edit_message_caption.assert_awaited_once()
 
 class DistrictCancellationCallbackTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
