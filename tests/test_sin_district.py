@@ -331,9 +331,8 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(user_data["sin_district_menu"]["message_id"], 321)
 
     async def test_repeated_start_reuses_existing_menu_message(self):
-        user_data = {"sin_district_menu": {
-            "chat_id": 12345, "message_id": 654, "is_photo": False,
-        }}
+        sin_district.save_menu_message(12345, 12345, 654, False)
+        user_data = {}
         update = SimpleNamespace(
             effective_chat=SimpleNamespace(id=12345),
             effective_user=SimpleNamespace(id=12345),
@@ -388,7 +387,7 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
         import sin_banners
         with patch.object(sin_banners, "send_page", new=AsyncMock()) as send:
             result = await sin_district.show_shop_menu(update, context)
-        self.assertIsNone(result)
+        self.assertEqual(result.message_id, 654)
         send.assert_not_awaited()
 
     async def test_submenu_edit_error_sends_replacement_message(self):
