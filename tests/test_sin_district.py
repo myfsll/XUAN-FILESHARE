@@ -403,6 +403,33 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.message_id, 654)
         send.assert_not_awaited()
 
+    async def test_welcome_text_uses_real_newlines_and_telegram_first_name(self):
+        user_data = {}
+        update = SimpleNamespace(
+            effective_chat=SimpleNamespace(id=12345),
+            effective_user=SimpleNamespace(id=12345, first_name="Ayu"),
+        )
+        rendered = SimpleNamespace(message_id=901, photo=None)
+        context = SimpleNamespace(
+            user_data=user_data,
+            bot=SimpleNamespace(send_message=AsyncMock(return_value=rendered)),
+        )
+        import sin_banners
+        with patch.object(sin_banners, "send_page", new=AsyncMock(return_value=rendered)) as send:
+            await sin_district.show_shop_menu(update, context)
+        message_text = send.await_args.args[3]
+        self.assertIn("Halo, Ayu ! ✨", message_text)
+        self.assertIn("━━━━━━━━━━━━━━━━━━━━\\nᅠSilahkan", message_text)
+        self.assertNotIn("/n", message_text)
+        self.assertNotIn("\\\\n", message_text)
+        self.assertNotIn("{NAME}", message_text)
+
+    async def test_menu_message_is_protected_from_auto_delete_lookup(self):
+        sin_district.save_menu_message(12345, 12345, 990, False)
+        self.assertTrue(sin_district.is_menu_message(12345, 990))
+        self.assertFalse(sin_district.is_menu_message(12345, 991))
+        self.assertFalse(sin_district.is_menu_message(54321, 990))
+
     async def test_submenu_edit_error_sends_replacement_message(self):
         from telegram.error import BadRequest
         message = SimpleNamespace(
