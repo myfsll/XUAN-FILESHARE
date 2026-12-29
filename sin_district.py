@@ -764,9 +764,11 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
 
 
 async def show_shop_menu(update, context, edit=False):
-    text = (
-        "<b>SIN DISTRICT — DIGITAL STORE</b>\n"
-        "Pilih layanan toko yang ingin kamu gunakan."
+    import sin_welcome
+    text = sin_welcome.render_welcome(
+        update.effective_user,
+        "<b>SIN DISTRICT — DIGITAL STORE</b>\\n"
+        "Pilih layanan toko yang ingin kamu gunakan.",
     )
     import sin_banners
     markup = _main_keyboard()
