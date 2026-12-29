@@ -754,8 +754,6 @@ def main():
     sin_district.register(app)
     import sin_product_admin
     sin_product_admin.register(app)
-    import sin_welcome
-    sin_welcome.register(app)
     import admin_help_center
     admin_help_center.register(app)
     app.add_handler(CommandHandler("start", start))
