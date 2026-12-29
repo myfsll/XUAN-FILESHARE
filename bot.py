@@ -351,10 +351,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.send_message(
                 chat_id=chat_id,
                 text=(
-                f"Halo, {html.escape(str(getattr(update.effective_user, 'first_name', None) or 'teman'), quote=True)} ! ✨\\n"
-                "━━━━━━━━━━━━━━━━━━━━\\n"
-                "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\\n"
-                "━━━━━━━━━━━━━━━━━━━━\\n"
+                f"Halo, {html.escape(str(getattr(update.effective_user, 'first_name', None) or 'teman'), quote=True)} ! ✨\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
                 "Enjoy ya !!! 💗"
             ),
                 reply_markup=sin_district._main_keyboard(),
