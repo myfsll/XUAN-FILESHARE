@@ -114,6 +114,7 @@ def init_db():
 
 def get_menu_message(user_id, chat_id):
     """Return the last known main-menu message scoped to user and chat."""
+    init_db()
     with db.connection() as conn:
         row = conn.execute(
             "SELECT message_id,is_photo FROM district_menu_messages WHERE user_id=? AND chat_id=?",
@@ -126,6 +127,7 @@ def save_menu_message(user_id, chat_id, message_id, is_photo=False):
     """Persist a menu pointer only after Telegram confirms the message."""
     if user_id is None or chat_id is None or not message_id:
         return False
+    init_db()
     with db.connection() as conn:
         conn.execute(
             """INSERT INTO district_menu_messages(user_id,chat_id,message_id,is_photo)
