@@ -648,7 +648,7 @@ def _button(text, callback_data, style=None):
 
 
 def _main_keyboard():
-    from keyboard_layout import build_two_column_keyboard, build_single_column_keyboard
+    from keyboard_layout import build_two_column_keyboard
     rows = list(build_two_column_keyboard([
         _button("LIST VIP", "district:listvip", "success"),
         _button("BORONG VIP", "district:bulk_vip", "success"),
