@@ -125,6 +125,19 @@ def get_menu_message(user_id, chat_id):
     return dict(row) if row else None
 
 
+def is_menu_message(chat_id, message_id):
+    """Return whether a message ID is currently reserved as a main menu in this chat."""
+    if not chat_id or not message_id:
+        return False
+    init_db()
+    with db.connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM district_menu_messages WHERE chat_id=? AND message_id=? LIMIT 1",
+            (int(chat_id), int(message_id)),
+        ).fetchone()
+    return bool(row)
+
+
 def save_menu_message(user_id, chat_id, message_id, is_photo=False):
     """Persist a menu pointer only after Telegram confirms the message."""
     if user_id is None or chat_id is None or not message_id:
@@ -807,7 +820,7 @@ async def _show_shop_menu_locked(update, context, edit=False):
         f"Halo, {safe_name} ! ✨\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
         "Enjoy ya !!! 💗"
     )
     import sin_banners
