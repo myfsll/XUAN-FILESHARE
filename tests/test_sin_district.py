@@ -53,8 +53,8 @@ class DistrictStoreTests(unittest.TestCase):
             "district:listvip", "district:bulk_vip", "district:history",
             "district:help"
         ])
-        self.assertEqual(rows[1][0].text, "RIWAYAT ORDER")
-        self.assertEqual(rows[2][0].text, "HELP / CUSTOMER SERVICE")
+        self.assertEqual(rows[1][0].text, "🧾 RIWAYAT ORDER")
+        self.assertEqual(rows[2][0].text, "💬 HELP / CUSTOMER SERVICE")
 
     def test_bulk_vip_keyboard_is_single_column_and_preserves_multiselect_actions(self):
         products = [
