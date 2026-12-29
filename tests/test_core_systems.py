@@ -29,7 +29,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             callback_query=None,
         )
         context = SimpleNamespace(args=[], user_data={}, bot=SimpleNamespace())
-        with patch.object(appbot.storage, "list_required_channels", return_value=[]), \\
+        with patch.object(appbot.storage, "list_required_channels", return_value=[]), \
              patch.object(sin_district, "show_shop_menu", new=AsyncMock()) as show_menu:
             await appbot.start(update, context)
         show_menu.assert_awaited_once_with(update, context)
