@@ -1,7 +1,8 @@
 """Per-user Force Subscribe verification and dynamic Telegram keyboard helpers."""
 import logging
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
+from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.error import TelegramError
 
 logger = logging.getLogger(__name__)
