@@ -222,6 +222,61 @@ async def protection_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ================= /START =================
+async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Always send a fresh main-menu message for /start; never edit an old menu."""
+    import html
+    import sin_district
+
+    user = update.effective_user
+    chat_id = update.effective_chat.id
+    user_id = user.id if user else None
+    first_name = getattr(user, "first_name", None) or "teman"
+    welcome_text = (
+        f"Halo, {html.escape(str(first_name), quote=True)} ! ✨\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Enjoy ya !!! 💗"
+    )
+    keyboard = sin_district._main_keyboard()
+
+    logger.info("MAIN_MENU_SEND_ATTEMPT mode=new_message user_id=%s chat_id=%s", user_id, chat_id)
+    try:
+        sent = await context.bot.send_message(
+            chat_id=chat_id,
+            text=welcome_text,
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
+    except Exception as exc:
+        logger.exception(
+            "MAIN_MENU_SEND_FAILED mode=new_message user_id=%s chat_id=%s exception=%s error=%s",
+            user_id, chat_id, type(exc).__name__, str(exc),
+        )
+        raise
+
+    message_id = getattr(sent, "message_id", None)
+    if not message_id:
+        logger.error(
+            "MAIN_MENU_SEND_FAILED mode=new_message user_id=%s chat_id=%s exception=MissingMessage message=Telegram returned no message_id",
+            user_id, chat_id,
+        )
+        raise RuntimeError("Telegram did not return a message_id for the new main menu")
+
+    sin_district.save_menu_message(
+        user_id, chat_id, message_id, bool(getattr(sent, "photo", None))
+    )
+    logger.info(
+        "MAIN_MENU_SEND_SUCCESS mode=new_message user_id=%s chat_id=%s message_id=%s",
+        user_id, chat_id, message_id,
+    )
+    logger.info(
+        "MAIN_MENU_MESSAGE_ID_SAVED user_id=%s chat_id=%s message_id=%s",
+        user_id, chat_id, message_id,
+    )
+    return sent
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
     chat_id = update.effective_chat.id if update.effective_chat else None
@@ -338,48 +393,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    # Plain /start always opens the built-in default SIN DISTRICT menu.
-    # No custom welcome setting or secondary welcome-message sender is consulted.
-    import sin_district
-    try:
-        await sin_district.show_shop_menu(update, context)
-    except Exception:
-        logger.exception(
-            "SIN DISTRICT menu rendering failed for /start user_id=%s chat_id=%s",
-            user_id, chat_id,
-        )
-        try:
-            logger.info("MAIN_MENU_SEND_ATTEMPT mode=emergency user_id=%s chat_id=%s", user_id, chat_id)
-            emergency = await context.bot.send_message(
-                chat_id=chat_id,
-                text=(
-                    f"Halo, {html.escape(str(getattr(update.effective_user, 'first_name', None) or 'teman'), quote=True)} ! ✨\n"
-                    "━━━━━━━━━━━━━━━━━━━━\n"
-                    "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
-                    "━━━━━━━━━━━━━━━━━━━━\n"
-                    "Enjoy ya !!! 💗"
-                ),
-                reply_markup=sin_district._main_keyboard(),
-                parse_mode=ParseMode.HTML,
-            )
-            sin_district.save_menu_message(
-                user_id, chat_id, getattr(emergency, "message_id", None),
-                bool(getattr(emergency, "photo", None)),
-            )
-            logger.info(
-                "MAIN_MENU_SEND_SUCCESS mode=emergency user_id=%s chat_id=%s message_id=%s",
-                user_id, chat_id, getattr(emergency, "message_id", None),
-            )
-            logger.info(
-                "MAIN_MENU_MESSAGE_ID_SAVED mode=emergency user_id=%s chat_id=%s message_id=%s",
-                user_id, chat_id, getattr(emergency, "message_id", None),
-            )
-        except Exception as fallback_exc:
-            logger.exception(
-                "MAIN_MENU_SEND_FAILED mode=emergency user_id=%s chat_id=%s exception=%s error=%s",
-                user_id, chat_id, type(fallback_exc).__name__, str(fallback_exc),
-            )
-
+    # Plain /start always sends a fresh main-menu message; no old ID is edited.
+    await send_start_menu(update, context)
 
 
 async def genlink(update: Update, context: ContextTypes.DEFAULT_TYPE):
