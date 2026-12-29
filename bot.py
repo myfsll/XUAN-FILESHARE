@@ -337,24 +337,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    # Plain /start sends the configurable welcome separately from the menu.
-    # A welcome/DB/formatting failure must never prevent the inline keyboard.
-    import sin_welcome
-    try:
-        await sin_welcome.send_welcome(
-            context.bot, chat_id, update.effective_user
-        )
-    except Exception:
-        logger.exception(
-            "Welcome message flow failed for /start user_id=%s chat_id=%s",
-            user_id, chat_id,
-        )
-
+    # Plain /start always opens the built-in default SIN DISTRICT menu.
+    # No custom welcome setting or secondary welcome-message sender is consulted.
     import sin_district
     try:
-        await sin_district.show_shop_menu(
-            update, context, include_welcome=False
-        )
+        await sin_district.show_shop_menu(update, context)
     except Exception:
         logger.exception(
             "SIN DISTRICT menu rendering failed for /start user_id=%s chat_id=%s",
