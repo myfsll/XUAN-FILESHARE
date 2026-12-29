@@ -651,10 +651,10 @@ def _button(text, callback_data, style=None):
 def _main_keyboard():
     from keyboard_layout import build_two_column_keyboard
     rows = list(build_two_column_keyboard([
-        _button("LIST VIP", "district:listvip", "success"),
-        _button("BORONG VIP", "district:bulk_vip", "success"),
-        _button("RIWAYAT ORDER", "district:history", "success"),
-        _button("HELP / CUSTOMER SERVICE", "district:help", "success"),
+        _button("🛍️ LIST VIP", "district:listvip", "success"),
+        _button("💎 BORONG VIP", "district:bulk_vip", "success"),
+        _button("🧾 RIWAYAT ORDER", "district:history", "success"),
+        _button("💬 HELP / CUSTOMER SERVICE", "district:help", "success"),
     ]).inline_keyboard)
     return InlineKeyboardMarkup(rows)
 
@@ -764,11 +764,16 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
 
 
 async def show_shop_menu(update, context, edit=False):
-    # Built-in welcome is intentionally static; legacy custom welcome settings
-    # are removed during database initialization and are never read here.
+    # Personalize the built-in /start greeting and escape Telegram HTML so
+    # special characters and emoji in Telegram first_name remain plain text.
+    first_name = getattr(update.effective_user, "first_name", None) or "teman"
+    safe_name = html.escape(str(first_name), quote=True)
     text = (
-        "<b>SIN DISTRICT — DIGITAL STORE</b>\\n"
-        "Silakan pilih layanan yang ingin kamu gunakan melalui tombol di bawah."
+        f"Halo, {safe_name} ! ✨\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "Enjoy ya !!! 💗"
     )
     import sin_banners
     markup = _main_keyboard()
