@@ -19,7 +19,7 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    async def test_plain_start_opens_sin_district_directly(self):
+    async def test_plain_start_sends_fresh_sin_district_menu_message(self):
         import sin_district
         message = SimpleNamespace(reply_text=AsyncMock())
         user = SimpleNamespace(first_name="Tester", id=44)
@@ -28,11 +28,18 @@ class WelcomeAndAdminHelpTests(unittest.IsolatedAsyncioTestCase):
             message=message, effective_chat=SimpleNamespace(id=44),
             callback_query=None,
         )
-        context = SimpleNamespace(args=[], user_data={}, bot=SimpleNamespace())
+        sent = SimpleNamespace(message_id=789, photo=None)
+        api = SimpleNamespace(send_message=AsyncMock(return_value=sent))
+        context = SimpleNamespace(args=[], user_data={}, bot=api)
         with patch.object(appbot.storage, "list_required_channels", return_value=[]), \
-             patch.object(sin_district, "show_shop_menu", new=AsyncMock()) as show_menu:
+             patch.object(sin_district, "_main_keyboard", return_value="main-keyboard"), \
+             patch.object(sin_district, "save_menu_message") as save:
             await appbot.start(update, context)
-        show_menu.assert_awaited_once_with(update, context)
+        api.send_message.assert_awaited_once()
+        self.assertEqual(api.send_message.await_args.kwargs["chat_id"], 44)
+        self.assertIn("Halo, Tester ! ✨", api.send_message.await_args.kwargs["text"])
+        self.assertEqual(api.send_message.await_args.kwargs["reply_markup"], "main-keyboard")
+        save.assert_called_once_with(44, 44, 789, False)
         message.reply_text.assert_not_awaited()
 
     async def test_start_deep_link_still_delivers_file_without_welcome(self):
