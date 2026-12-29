@@ -596,6 +596,7 @@ async def productbanners_command(update, context):
 
 
 def register(app):
+    """Register banner management commands."""
     init_db()
     app.add_handler(CommandHandler("setbanner", setbanner_command))
     app.add_handler(CommandHandler("bannerlist", bannerlist_command))
