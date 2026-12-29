@@ -1,11 +1,9 @@
 import os
 import tempfile
 import unittest
-from types import SimpleNamespace
 
 import codex_fileshare
 import sin_fileshare_db as db
-import sin_welcome
 
 
 class CodeXBotzLinkCompatibilityTests(unittest.TestCase):
