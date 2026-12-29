@@ -3,6 +3,7 @@
 The existing SIN DISTRICT keyboard and navigation are deliberately untouched.
 """
 import html
+import string
 
 import sin_fileshare_db as db
 from telegram.ext import CommandHandler
@@ -64,23 +65,16 @@ async def set_welcome(update, context):
             "agar tetap muat pada menu."
         )
         return
-    # Validate placeholders before persisting the new template.
-    class _SampleUser:
-        id = update.effective_user.id
-        first_name = update.effective_user.first_name
-        last_name = update.effective_user.last_name
-        username = update.effective_user.username
-
+    # Validate placeholder names before persisting the new template.
+    allowed = {"first", "last", "username", "mention", "id"}
     try:
-        rendered = template.format_map({
-            "first": html.escape(_SampleUser.first_name or "Admin"),
-            "last": html.escape(_SampleUser.last_name or ""),
-            "username": "@" + html.escape(_SampleUser.username) if _SampleUser.username else "",
-            "mention": f'<a href="tg://user?id={_SampleUser.id}">{html.escape(_SampleUser.first_name or "Admin")}</a>',
-            "id": str(_SampleUser.id),
-        })
-    except (KeyError, ValueError) as exc:
-        await message.reply_text(f"Placeholder tidak valid: {exc}. Gunakan placeholder yang tersedia.")
+        for _, field_name, _, _ in string.Formatter().parse(template):
+            if field_name is not None and field_name not in allowed:
+                raise ValueError(f"unknown placeholder {{{field_name}}}")
+    except ValueError as exc:
+        await message.reply_text(
+            f"Placeholder tidak valid: {exc}. Gunakan {', '.join('{' + item + '}' for item in sorted(allowed))}."
+        )
         return
     db.set_setting("welcome_message", template)
     await message.reply_text(
