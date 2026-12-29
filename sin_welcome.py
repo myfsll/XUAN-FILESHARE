@@ -50,7 +50,7 @@ async def set_welcome(update, context):
     if update.effective_chat.type != "private":
         await message.reply_text("Demi keamanan, atur welcome message melalui chat pribadi bot.")
         return
-    template = " ".join(context.args).strip()
+    template = (message.text.partition(" ")[2] if message.text else "").strip()
     if not template:
         await message.reply_text(
             "Format: /setwelcome <teks welcome>\n"
