@@ -64,9 +64,6 @@ CATEGORIES = {
         "logs": ("/logs", "Menampilkan informasi log hosting."),
         "setmaintenance": ("/setmaintenance <ON|OFF>", "Mengatur mode maintenance."),
         "setlogchannel": ("/setlogchannel <CHAT_ID>", "Menyimpan ID channel log; forwarding otomatis belum aktif."),
-        "setwelcome": ("/setwelcome <TEKS>", "Mengganti teks welcome yang tampil pada menu SIN DISTRICT tanpa mengubah tombol."),
-        "getwelcome": ("/getwelcome", "Melihat template welcome message yang sedang digunakan."),
-        "resetwelcome": ("/resetwelcome", "Mengembalikan welcome message ke teks default SIN DISTRICT."),
     }),
     "database": ("HELP DATABASE", {
         "backup": ("/backup", "Membuat dan mengirim backup SQLite."),
