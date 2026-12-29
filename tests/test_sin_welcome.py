@@ -50,8 +50,9 @@ class LegacyWelcomeCompatibilityTests(unittest.TestCase):
         self.assertIn("district", commands)
         self.assertIn("district_retry", commands)
         self.assertNotIn("reports", commands)
-        self.assertNotIn("setwelcome", commands)
-        self.assertNotIn("getwelcome", commands)
+        self.assertIn("setwelcome", commands)
+        self.assertIn("getwelcome", commands)
+        self.assertIn("resetwelcome", commands)
         for command in ("setbanner", "bannerlist", "deletebanner", "setproductbanner",
                         "deleteproductbanner", "productbanners"):
             self.assertIn(command, commands)
