@@ -731,12 +731,35 @@ def _bulk_keyboard(products, selected):
 
 async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTML):
     message = query.message
-    if message.text is not None:
-        await message.edit_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
-    elif message.caption is not None or message.photo or message.video or message.document:
-        await message.edit_caption(caption=text, reply_markup=reply_markup, parse_mode=parse_mode)
-    else:
-        await message.reply_text(text, reply_markup=reply_markup, parse_mode=parse_mode)
+    try:
+        if message.text is not None:
+            return await message.edit_text(
+                text, reply_markup=reply_markup, parse_mode=parse_mode
+            )
+        if message.caption is not None or message.photo or message.video or message.document:
+            return await message.edit_caption(
+                caption=text, reply_markup=reply_markup, parse_mode=parse_mode
+            )
+        raise TelegramError("Target menu message has neither text nor caption")
+    except TelegramError as exc:
+        if "message is not modified" in str(exc).lower():
+            logger.debug("SIN DISTRICT menu is already up to date (message_id=%s)", message.message_id)
+            return message
+        logger.exception(
+            "SIN DISTRICT menu edit failed; sending replacement chat_id=%s message_id=%s error=%s",
+            message.chat_id, message.message_id, exc,
+        )
+        try:
+            return await query.get_bot().send_message(
+                chat_id=message.chat_id, text=text,
+                reply_markup=reply_markup, parse_mode=parse_mode,
+            )
+        except TelegramError:
+            logger.exception(
+                "SIN DISTRICT replacement message send failed chat_id=%s after edit error=%s",
+                message.chat_id, exc,
+            )
+            raise
 
 
 async def show_shop_menu(update, context, edit=False):
@@ -747,45 +770,69 @@ async def show_shop_menu(update, context, edit=False):
     import sin_banners
     markup = _main_keyboard()
     chat_id = update.effective_chat.id
+    user_id = update.effective_user.id if update.effective_user else None
     user_data = getattr(context, "user_data", None)
 
-    # Reuse the existing menu on repeated /start calls instead of sending
-    # another copy. The reference is per-user and does not affect other chats.
-    if not edit and user_data is not None:
+    # Restore the existing menu even when the same message currently shows a
+    # submenu. If Telegram rejects the edit, send a fresh menu below.
+    if user_data is not None:
         previous = user_data.get("sin_district_menu")
         if previous and previous.get("chat_id") == chat_id:
             try:
                 if previous.get("is_photo"):
-                    await context.bot.edit_message_caption(
+                    rendered = await context.bot.edit_message_caption(
                         chat_id=chat_id, message_id=previous["message_id"],
                         caption=text, reply_markup=markup, parse_mode=ParseMode.HTML,
                     )
                 else:
-                    await context.bot.edit_message_text(
+                    rendered = await context.bot.edit_message_text(
                         chat_id=chat_id, message_id=previous["message_id"],
                         text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
                     )
-                return
+                logger.info(
+                    "SIN DISTRICT menu edited successfully user_id=%s chat_id=%s message_id=%s",
+                    user_id, chat_id, previous["message_id"],
+                )
+                return rendered
             except TelegramError as exc:
                 if "message is not modified" in str(exc).lower():
-                    return
-                try:
-                    await context.bot.delete_message(
-                        chat_id=chat_id, message_id=previous["message_id"]
+                    logger.info(
+                        "SIN DISTRICT menu already current user_id=%s chat_id=%s message_id=%s",
+                        user_id, chat_id, previous["message_id"],
                     )
-                except TelegramError:
-                    logger.info("Previous SIN DISTRICT menu is no longer editable", exc_info=True)
+                    return None
+                logger.exception(
+                    "SIN DISTRICT menu edit failed; falling back to a new message "
+                    "user_id=%s chat_id=%s message_id=%s error=%s",
+                    user_id, chat_id, previous.get("message_id"), exc,
+                )
 
-    rendered = await sin_banners.render_page(
-        update, context, "district", text, markup, edit=edit
-    )
+    try:
+        rendered = await sin_banners.send_page(
+            context.bot, chat_id, "district", text, markup
+        )
+    except Exception:
+        logger.exception(
+            "SIN DISTRICT banner/menu send failed; retrying as plain text user_id=%s chat_id=%s",
+            user_id, chat_id,
+        )
+        rendered = await context.bot.send_message(
+            chat_id=chat_id,
+            text="SIN DISTRICT — DIGITAL STORE\nPilih layanan toko yang ingin kamu gunakan.",
+            reply_markup=markup,
+        )
     if rendered and user_data is not None:
         user_data["sin_district_menu"] = {
             "chat_id": chat_id,
             "message_id": rendered.message_id,
             "is_photo": bool(getattr(rendered, "photo", None)),
         }
-
+    logger.info(
+        "SIN DISTRICT menu sent successfully user_id=%s chat_id=%s message_id=%s photo=%s",
+        user_id, chat_id, getattr(rendered, "message_id", None),
+        bool(getattr(rendered, "photo", None)),
+    )
+    return rendered
 
 async def show_home(update, context, edit=False):
     """Backward-compatible alias for the SIN DISTRICT shop menu."""
