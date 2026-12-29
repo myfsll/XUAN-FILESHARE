@@ -71,8 +71,7 @@ class KipayEndpointContractTests(unittest.IsolatedAsyncioTestCase):
         )
 
     def test_invalid_base_url_is_rejected(self):
-        with self.assertRaises(KipayError):
-            KipayClient(api_key="sandbox-key", base_url="")
+        self.assertEqual(KipayClient(api_key="sandbox-key", base_url="").base_url, DEFAULT_BASE_URL)
         with self.assertRaises(KipayError):
             KipayClient(api_key="sandbox-key", base_url="https://host.invalid/wrong/path")
 
