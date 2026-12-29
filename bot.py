@@ -349,25 +349,35 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user_id, chat_id,
         )
         try:
-            await context.bot.send_message(
+            logger.info("MAIN_MENU_SEND_ATTEMPT mode=emergency user_id=%s chat_id=%s", user_id, chat_id)
+            emergency = await context.bot.send_message(
                 chat_id=chat_id,
                 text=(
-                f"Halo, {html.escape(str(getattr(update.effective_user, 'first_name', None) or 'teman'), quote=True)} ! ✨\n"
-                "━━━━━━━━━━━━━━━━━━━━\n"
-                "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
-                "━━━━━━━━━━━━━━━━━━━━\n"
-                "Enjoy ya !!! 💗"
-            ),
+                    f"Halo, {html.escape(str(getattr(update.effective_user, 'first_name', None) or 'teman'), quote=True)} ! ✨\n"
+                    "━━━━━━━━━━━━━━━━━━━━\n"
+                    "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
+                    "━━━━━━━━━━━━━━━━━━━━\n"
+                    "Enjoy ya !!! 💗"
+                ),
                 reply_markup=sin_district._main_keyboard(),
+                parse_mode=ParseMode.HTML,
+            )
+            sin_district.save_menu_message(
+                user_id, chat_id, getattr(emergency, "message_id", None),
+                bool(getattr(emergency, "photo", None)),
             )
             logger.info(
-                "SIN DISTRICT emergency menu sent for user_id=%s chat_id=%s",
-                user_id, chat_id,
+                "MAIN_MENU_SEND_SUCCESS mode=emergency user_id=%s chat_id=%s message_id=%s",
+                user_id, chat_id, getattr(emergency, "message_id", None),
             )
-        except TelegramError:
+            logger.info(
+                "MAIN_MENU_MESSAGE_ID_SAVED mode=emergency user_id=%s chat_id=%s message_id=%s",
+                user_id, chat_id, getattr(emergency, "message_id", None),
+            )
+        except Exception as fallback_exc:
             logger.exception(
-                "Emergency SIN DISTRICT menu send failed for user_id=%s chat_id=%s",
-                user_id, chat_id,
+                "MAIN_MENU_SEND_FAILED mode=emergency user_id=%s chat_id=%s exception=%s error=%s",
+                user_id, chat_id, type(fallback_exc).__name__, str(fallback_exc),
             )
 
 
