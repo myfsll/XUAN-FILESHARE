@@ -34,7 +34,7 @@ class DefaultWelcomeTests(unittest.TestCase):
     def test_main_menu_uses_builtin_default_without_custom_welcome_module(self):
         update = SimpleNamespace(
             effective_chat=SimpleNamespace(id=123),
-            effective_user=SimpleNamespace(id=123),
+            effective_user=SimpleNamespace(id=123, first_name="Test 👑"),
         )
         rendered_message = SimpleNamespace(message_id=456, photo=None)
         context = SimpleNamespace(bot=object(), user_data={})
@@ -45,8 +45,9 @@ class DefaultWelcomeTests(unittest.TestCase):
             result = asyncio.run(sin_district.show_shop_menu(update, context))
 
         self.assertIs(result, rendered_message)
-        self.assertIn("SIN DISTRICT", send_page.await_args.args[3])
-        self.assertIn("Silakan pilih layanan", send_page.await_args.args[3])
+        self.assertIn("Halo, Test 👑 ! ✨", send_page.await_args.args[3])
+        self.assertIn("Silahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️", send_page.await_args.args[3])
+        self.assertIn("Enjoy ya !!! 💗", send_page.await_args.args[3])
         self.assertIs(send_page.await_args.args[4], keyboard)
         self.assertNotIn("sin_welcome", __import__("sys").modules)
 
