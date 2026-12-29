@@ -651,10 +651,10 @@ def _button(text, callback_data, style=None):
 def _main_keyboard():
     from keyboard_layout import build_two_column_keyboard
     rows = list(build_two_column_keyboard([
-        _button("🛍️ LIST VIP", "district:listvip", "success"),
-        _button("💎 BORONG VIP", "district:bulk_vip", "success"),
-        _button("🧾 RIWAYAT ORDER", "district:history", "success"),
-        _button("💬 HELP / CUSTOMER SERVICE", "district:help", "success"),
+        _button("LIST VIP", "district:listvip", "success"),
+        _button("BORONG VIP", "district:bulk_vip", "success"),
+        _button("RIWAYAT ORDER", "district:history", "success"),
+        _button("HELP / CUSTOMER SERVICE", "district:help", "success"),
     ]).inline_keyboard)
     return InlineKeyboardMarkup(rows)
 
