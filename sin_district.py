@@ -828,7 +828,7 @@ async def _show_shop_menu_locked(update, context, edit=False):
     chat_id = update.effective_chat.id
     user_id = update.effective_user.id if update.effective_user else None
     logger.info("USER_DATA_PROCESSED user_id=%s chat_id=%s", user_id, chat_id)
-    logger.info("WELCOME_MESSAGE_BUILT user_id=%s chat_id=%s literal_backslash_n=%s literal_slash_n=%s", user_id, chat_id, "\\\\n" in text, "/n" in text)
+    logger.info("WELCOME_MESSAGE_BUILT user_id=%s chat_id=%s literal_backslash_n=%s literal_slash_n=%s", user_id, chat_id, "\\n" in text, "/n" in text)
     logger.info("MAIN_MENU_KEYBOARD_BUILT user_id=%s chat_id=%s button_count=%s", user_id, chat_id, sum(len(row) for row in markup.inline_keyboard))
     user_data = getattr(context, "user_data", None)
 
