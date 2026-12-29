@@ -48,6 +48,9 @@ class AdminHelpCenterTests(unittest.TestCase):
             for command in handler.commands
         }
         self.assertIn("help", commands)
+        self.assertNotIn("setwelcome", commands)
+        self.assertNotIn("getwelcome", commands)
+        self.assertNotIn("resetwelcome", commands)
         self.assertEqual(sum(1 for handlers in self.app.handlers.values()
                              for handler in handlers
                              if isinstance(handler, CommandHandler) and "help" in handler.commands), 1)
