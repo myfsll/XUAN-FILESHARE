@@ -31,25 +31,39 @@ class DefaultWelcomeTests(unittest.TestCase):
         self.assertEqual(db.get_setting("protect_content"), "ON")
         self.assertEqual(db.get_setting("maintenance"), "OFF")
 
-    def test_main_menu_uses_builtin_default_without_custom_welcome_module(self):
+    def test_start_sends_fresh_menu_message_without_editing_old_message(self):
+        import bot
+
         update = SimpleNamespace(
             effective_chat=SimpleNamespace(id=123),
             effective_user=SimpleNamespace(id=123, first_name="Test 👑"),
         )
-        rendered_message = SimpleNamespace(message_id=456, photo=None)
-        context = SimpleNamespace(bot=object(), user_data={})
+        rendered_message = SimpleNamespace(message_id=789, photo=None)
+        api = SimpleNamespace(
+            send_message=AsyncMock(return_value=rendered_message),
+            edit_message_text=AsyncMock(),
+            edit_message_caption=AsyncMock(),
+        )
+        context = SimpleNamespace(bot=api, user_data={})
         keyboard = object()
 
         with patch.object(sin_district, "_main_keyboard", return_value=keyboard), \
-             patch("sin_banners.send_page", new=AsyncMock(return_value=rendered_message)) as send_page:
-            result = asyncio.run(sin_district.show_shop_menu(update, context))
+             patch.object(sin_district, "save_menu_message") as save:
+            result = asyncio.run(bot.send_start_menu(update, context))
 
         self.assertIs(result, rendered_message)
-        self.assertIn("Halo, Test 👑 ! ✨", send_page.await_args.args[3])
-        self.assertIn("Silahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️", send_page.await_args.args[3])
-        self.assertIn("Enjoy ya !!! 💗", send_page.await_args.args[3])
-        self.assertIs(send_page.await_args.args[4], keyboard)
-        self.assertNotIn("sin_welcome", __import__("sys").modules)
+        api.send_message.assert_awaited_once()
+        api.edit_message_text.assert_not_awaited()
+        api.edit_message_caption.assert_not_awaited()
+        args = api.send_message.await_args.kwargs
+        self.assertEqual(args["chat_id"], 123)
+        self.assertIn("Halo, Test 👑 ! ✨", args["text"])
+        self.assertIn("━━━━━━━━━━━━━━━━━━━━\nᅠSilahkan lanjut", args["text"])
+        self.assertNotIn("/n", args["text"])
+        self.assertNotIn("\\n", args["text"])
+        self.assertIs(args["reply_markup"], keyboard)
+        save.assert_called_once_with(123, 123, 789, False)
+
 
     def test_no_custom_welcome_module_or_handlers_are_registered(self):
         import bot
