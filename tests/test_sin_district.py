@@ -422,7 +422,7 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Halo, Ayu ! ✨", message_text)
         self.assertIn("━━━━━━━━━━━━━━━━━━━━\\nᅠSilahkan", message_text)
         self.assertNotIn("/n", message_text)
-        self.assertNotIn("\\\\n", message_text)
+        self.assertNotIn("\\n", message_text)
         self.assertNotIn("{NAME}", message_text)
 
     async def test_menu_message_is_protected_from_auto_delete_lookup(self):
