@@ -24,6 +24,21 @@ class DistrictStoreTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_main_menu_message_ids_are_persisted_per_user_and_chat(self):
+        sin_district.save_menu_message(1001, 1001, 501, False)
+        sin_district.save_menu_message(1002, 1002, 601, True)
+        sin_district.save_menu_message(1001, -10055, 701, False)
+        self.assertEqual(sin_district.get_menu_message(1001, 1001), {
+            "message_id": 501, "is_photo": 0,
+        })
+        self.assertEqual(sin_district.get_menu_message(1002, 1002), {
+            "message_id": 601, "is_photo": 1,
+        })
+        self.assertEqual(sin_district.get_menu_message(1001, -10055), {
+            "message_id": 701, "is_photo": 0,
+        })
+        self.assertIsNone(sin_district.get_menu_message(1002, 1001))
+
     def test_order_qr_message_ids_are_persisted(self):
         order = sin_district.create_order(12345, {str(self.product_id): 1})
         sin_district.set_order_messages(order["order_ref"], 12345, 456, 789)
@@ -350,7 +365,8 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_repeated_start_after_edit_400_sends_fresh_menu(self):
         from telegram.error import BadRequest
-        user_data = {"sin_district_menu": {
+        sin_district.save_menu_message(12345, 12345, 654, False)
+        user_data = {
             "chat_id": 12345, "message_id": 654, "is_photo": False,
         }}
         update = SimpleNamespace(
@@ -372,7 +388,8 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unchanged_menu_is_not_treated_as_fatal(self):
         from telegram.error import BadRequest
-        user_data = {"sin_district_menu": {
+        sin_district.save_menu_message(12345, 12345, 654, False)
+        user_data = {
             "chat_id": 12345, "message_id": 654, "is_photo": False,
         }}
         update = SimpleNamespace(
