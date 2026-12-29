@@ -40,6 +40,12 @@ def init_db():
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS district_menu_messages (
+            user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL, is_photo INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(user_id, chat_id)
+        )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS district_orders (
             order_ref TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
             subtotal INTEGER NOT NULL, discount INTEGER NOT NULL DEFAULT 0,
@@ -104,6 +110,32 @@ def init_db():
         if "updated_at" not in cart_columns:
             conn.execute("ALTER TABLE district_cart_items ADD COLUMN updated_at TEXT")
             conn.execute("UPDATE district_cart_items SET updated_at=CURRENT_TIMESTAMP WHERE updated_at IS NULL")
+
+
+def get_menu_message(user_id, chat_id):
+    """Return the last known main-menu message scoped to user and chat."""
+    with db.connection() as conn:
+        row = conn.execute(
+            "SELECT message_id,is_photo FROM district_menu_messages WHERE user_id=? AND chat_id=?",
+            (int(user_id), int(chat_id)),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def save_menu_message(user_id, chat_id, message_id, is_photo=False):
+    """Persist a menu pointer only after Telegram confirms the message."""
+    if user_id is None or chat_id is None or not message_id:
+        return False
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO district_menu_messages(user_id,chat_id,message_id,is_photo)
+               VALUES(?,?,?,?)
+               ON CONFLICT(user_id,chat_id) DO UPDATE SET
+                 message_id=excluded.message_id,is_photo=excluded.is_photo,
+                 updated_at=CURRENT_TIMESTAMP""",
+            (int(user_id), int(chat_id), int(message_id), int(bool(is_photo))),
+        )
+    return True
 
 
 def create_product_confirmation(user_id, product_id, quoted_price):
@@ -764,15 +796,14 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
 
 
 async def show_shop_menu(update, context, edit=False):
-    # Personalize the built-in /start greeting and escape Telegram HTML so
-    # special characters and emoji in Telegram first_name remain plain text.
+    """Render the main menu and recover safely from stale Telegram message IDs."""
     first_name = getattr(update.effective_user, "first_name", None) or "teman"
     safe_name = html.escape(str(first_name), quote=True)
     text = (
-        f"Halo, {safe_name} ! ✨\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
+        f"Halo, {safe_name} ! ✨\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n"
         "Enjoy ya !!! 💗"
     )
     import sin_banners
@@ -781,65 +812,68 @@ async def show_shop_menu(update, context, edit=False):
     user_id = update.effective_user.id if update.effective_user else None
     user_data = getattr(context, "user_data", None)
 
-    # Restore the existing menu even when the same message currently shows a
-    # submenu. If Telegram rejects the edit, send a fresh menu below.
-    if user_data is not None:
-        previous = user_data.get("sin_district_menu")
-        if previous and previous.get("chat_id") == chat_id:
-            try:
-                if previous.get("is_photo"):
-                    rendered = await context.bot.edit_message_caption(
-                        chat_id=chat_id, message_id=previous["message_id"],
-                        caption=text, reply_markup=markup, parse_mode=ParseMode.HTML,
-                    )
-                else:
-                    rendered = await context.bot.edit_message_text(
-                        chat_id=chat_id, message_id=previous["message_id"],
-                        text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
-                    )
-                logger.info(
-                    "SIN DISTRICT menu edited successfully user_id=%s chat_id=%s message_id=%s",
-                    user_id, chat_id, previous["message_id"],
+    # user_data is process-local. SQLite survives restarts and is scoped to
+    # (user_id, chat_id), but its message_id is only a hint until Telegram edit succeeds.
+    previous = get_menu_message(user_id, chat_id) if user_id is not None else None
+    if previous and int(previous.get("message_id") or 0) > 0:
+        try:
+            if previous.get("is_photo"):
+                rendered = await context.bot.edit_message_caption(
+                    chat_id=chat_id, message_id=previous["message_id"],
+                    caption=text, reply_markup=markup, parse_mode=ParseMode.HTML,
                 )
-                return rendered
-            except TelegramError as exc:
-                if "message is not modified" in str(exc).lower():
-                    logger.info(
-                        "SIN DISTRICT menu already current user_id=%s chat_id=%s message_id=%s",
-                        user_id, chat_id, previous["message_id"],
-                    )
-                    return None
-                logger.exception(
-                    "SIN DISTRICT menu edit failed; falling back to a new message "
-                    "user_id=%s chat_id=%s message_id=%s error=%s",
-                    user_id, chat_id, previous.get("message_id"), exc,
+            else:
+                rendered = await context.bot.edit_message_text(
+                    chat_id=chat_id, message_id=previous["message_id"],
+                    text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
                 )
+            message_id = getattr(rendered, "message_id", None) or previous["message_id"]
+            save_menu_message(user_id, chat_id, message_id, bool(previous.get("is_photo")))
+            if user_data is not None:
+                user_data["sin_district_menu"] = {
+                    "chat_id": chat_id, "message_id": message_id,
+                    "is_photo": bool(previous.get("is_photo")),
+                }
+            logger.info("SIN DISTRICT menu edited user_id=%s chat_id=%s message_id=%s",
+                        user_id, chat_id, message_id)
+            return rendered
+        except TelegramError as exc:
+            if "message is not modified" in str(exc).lower():
+                logger.info("SIN DISTRICT menu already current user_id=%s chat_id=%s message_id=%s",
+                            user_id, chat_id, previous["message_id"])
+                if user_data is not None:
+                    user_data["sin_district_menu"] = {
+                        "chat_id": chat_id, "message_id": previous["message_id"],
+                        "is_photo": bool(previous.get("is_photo")),
+                    }
+                return SimpleNamespace(
+                    message_id=previous["message_id"],
+                    photo=[True] if previous.get("is_photo") else None,
+                )
+            logger.warning(
+                "Stored SIN DISTRICT menu is unusable; sending replacement "
+                "user_id=%s chat_id=%s message_id=%s error=%s",
+                user_id, chat_id, previous.get("message_id"), exc,
+            )
 
     try:
-        rendered = await sin_banners.send_page(
-            context.bot, chat_id, "district", text, markup
-        )
+        rendered = await sin_banners.send_page(context.bot, chat_id, "district", text, markup)
     except Exception:
-        logger.exception(
-            "SIN DISTRICT banner/menu send failed; retrying as plain text user_id=%s chat_id=%s",
-            user_id, chat_id,
-        )
+        logger.exception("SIN DISTRICT banner/menu send failed; retrying plain text user_id=%s chat_id=%s",
+                         user_id, chat_id)
         rendered = await context.bot.send_message(
-            chat_id=chat_id,
-            text="SIN DISTRICT — DIGITAL STORE\nPilih layanan toko yang ingin kamu gunakan.",
-            reply_markup=markup,
+            chat_id=chat_id, text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
         )
-    if rendered and user_data is not None:
-        user_data["sin_district_menu"] = {
-            "chat_id": chat_id,
-            "message_id": rendered.message_id,
-            "is_photo": bool(getattr(rendered, "photo", None)),
-        }
-    logger.info(
-        "SIN DISTRICT menu sent successfully user_id=%s chat_id=%s message_id=%s photo=%s",
-        user_id, chat_id, getattr(rendered, "message_id", None),
-        bool(getattr(rendered, "photo", None)),
-    )
+    if rendered and getattr(rendered, "message_id", None):
+        is_photo = bool(getattr(rendered, "photo", None))
+        save_menu_message(user_id, chat_id, rendered.message_id, is_photo)
+        if user_data is not None:
+            user_data["sin_district_menu"] = {
+                "chat_id": chat_id, "message_id": rendered.message_id, "is_photo": is_photo,
+            }
+    logger.info("SIN DISTRICT menu sent user_id=%s chat_id=%s message_id=%s photo=%s",
+                user_id, chat_id, getattr(rendered, "message_id", None),
+                bool(getattr(rendered, "photo", None)))
     return rendered
 
 async def show_home(update, context, edit=False):
