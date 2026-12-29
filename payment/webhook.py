@@ -66,7 +66,9 @@ def _status_payload(response):
 
 
 async def webhook_handler(request):
-    secret = os.getenv("KIPAY_WEBHOOK_SECRET", "")
+    if request.content_type.lower() != "application/json":
+        raise web.HTTPUnsupportedMediaType(text="webhook must use application/json")
+    secret = os.getenv("KIPAY_WEBHOOK_SECRET", "").strip()
     raw_body = await request.read()
     if len(raw_body) > 65536:
         raise web.HTTPRequestEntityTooLarge(max_size=65536, actual_size=len(raw_body))
@@ -76,6 +78,8 @@ async def webhook_handler(request):
         payload = json.loads(raw_body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise web.HTTPBadRequest(text="invalid JSON")
+    if not isinstance(payload, dict):
+        raise web.HTTPBadRequest(text="invalid webhook payload")
     event = payload.get("event")
     if request.headers.get("X-Webhook-Event") != event:
         raise web.HTTPBadRequest(text="event header mismatch")
@@ -83,7 +87,9 @@ async def webhook_handler(request):
         return web.json_response({"ok": True, "event": event})
     if event not in {"transaction.paid", "transaction.expired"}:
         return web.json_response({"ok": True, "ignored": True})
-    transaction = payload.get("transaction") or {}
+    transaction = payload.get("transaction")
+    if not isinstance(transaction, dict):
+        raise web.HTTPBadRequest(text="missing transaction payload")
     trx_id = transaction.get("trx_id")
     delivery_id = request.headers.get("X-Webhook-Delivery")
     if not trx_id or not delivery_id:
@@ -98,10 +104,16 @@ async def webhook_handler(request):
     except KipayError:
         logger.exception("Could not verify KiPay transaction %s", trx_id)
         raise web.HTTPServiceUnavailable(text="gateway status verification failed")
-
+    if not isinstance(latest, dict) or str(latest.get("trx_id") or "") != str(trx_id):
+        raise web.HTTPConflict(text="gateway transaction reference mismatch")
     if int(latest.get("amount") or 0) != int(local_order["amount"]):
         logger.error("Amount mismatch for KiPay transaction %s", trx_id)
         raise web.HTTPConflict(text="transaction amount mismatch")
+    expected_note = str(local_order["order_ref"])
+    if str(latest.get("note") or "") != expected_note:
+        logger.error("Order reference mismatch for KiPay transaction %s", trx_id)
+        raise web.HTTPConflict(text="transaction order reference mismatch")
+
     verified_status = str(latest.get("status") or "").lower()
     if event == "transaction.paid" and verified_status != "paid":
         return web.json_response({"ok": True, "pending_verification": True})
@@ -122,8 +134,8 @@ async def webhook_handler(request):
                             f"⚠️ Pembayaran masuk setelah order {local_order['order_ref']} berstatus {district_order['status']}. Perlu pemeriksaan manual."
                         )
                 else:
-                    # Payment is already gateway-verified and persisted as PAID.
-                    # Testimonial failures are isolated so product delivery continues.
+                    # Payment is gateway-verified, with matching trx_id, amount and
+                    # order note, before local PAID transition or product fulfilment.
                     if district_order["status"] != "completed":
                         sin_district.mark_paid(local_order["order_ref"])
                     try:
