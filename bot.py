@@ -337,11 +337,24 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    # Plain /start always renders the existing SIN DISTRICT menu directly.
-    # FileShare deep links above keep their original delivery behavior.
+    # Plain /start sends the configurable welcome separately from the menu.
+    # A welcome/DB/formatting failure must never prevent the inline keyboard.
+    import sin_welcome
+    try:
+        await sin_welcome.send_welcome(
+            context.bot, chat_id, update.effective_user
+        )
+    except Exception:
+        logger.exception(
+            "Welcome message flow failed for /start user_id=%s chat_id=%s",
+            user_id, chat_id,
+        )
+
     import sin_district
     try:
-        await sin_district.show_shop_menu(update, context)
+        await sin_district.show_shop_menu(
+            update, context, include_welcome=False
+        )
     except Exception:
         logger.exception(
             "SIN DISTRICT menu rendering failed for /start user_id=%s chat_id=%s",
@@ -350,15 +363,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             await context.bot.send_message(
                 chat_id=chat_id,
-                text="SIN DISTRICT — DIGITAL STORE\nPilih layanan toko yang ingin kamu gunakan.",
+                text="SIN DISTRICT — DIGITAL STORE\\nPilih layanan toko yang ingin kamu gunakan.",
                 reply_markup=sin_district._main_keyboard(),
             )
-            logger.info("SIN DISTRICT emergency menu sent for user_id=%s chat_id=%s", user_id, chat_id)
+            logger.info(
+                "SIN DISTRICT emergency menu sent for user_id=%s chat_id=%s",
+                user_id, chat_id,
+            )
         except TelegramError:
             logger.exception(
                 "Emergency SIN DISTRICT menu send failed for user_id=%s chat_id=%s",
                 user_id, chat_id,
             )
+
 
 
 async def genlink(update: Update, context: ContextTypes.DEFAULT_TYPE):
