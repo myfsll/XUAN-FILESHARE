@@ -361,6 +361,45 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
 
 
+async def genlink(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Create a CodeXBotz-format link from a forwarded storage-channel post."""
+    message = update.effective_message
+    if not is_admin(update):
+        return
+    source = message.reply_to_message
+    if not source:
+        await message.reply_text(
+            "Balas (Reply) pesan yang berasal dari channel storage dengan /genlink."
+        )
+        return
+    origin = getattr(source, "forward_origin", None)
+    source_chat_id = None
+    source_message_id = None
+    if origin is not None and getattr(origin, "type", None) == "channel":
+        source_chat_id = getattr(getattr(origin, "chat", None), "id", None)
+        source_message_id = getattr(origin, "message_id", None)
+    if source_chat_id is None and getattr(source, "forward_from_chat", None):
+        source_chat_id = source.forward_from_chat.id
+        source_message_id = getattr(source, "forward_from_message_id", None)
+    if str(source_chat_id) != str(CHANNEL_ID) or not source_message_id:
+        await message.reply_text(
+            "❌ Pesan harus diteruskan langsung dari channel storage yang dikonfigurasi."
+        )
+        return
+    username = BOT_USERNAME
+    if not username:
+        me = await context.bot.get_me()
+        username = me.username
+    token = codex_fileshare.build_message_link(source_message_id, CHANNEL_ID)
+    link = f"https://t.me/{username}?start={token}"
+    await message.reply_text(
+        "✅ <b>File Share Link Generated</b>\\n\\n"
+        f"🔗 <b>Share Link:</b>\\n<code>{link}</code>",
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+
 # ================= FILE UPLOAD =================
 async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
@@ -694,6 +733,7 @@ def main():
     app.add_handler(CommandHandler("setprotection", setprotection))
     app.add_handler(CommandHandler("protection", protection_status))
     app.add_handler(CommandHandler("createbatch", createbatch))
+    app.add_handler(CommandHandler("genlink", genlink))
     app.add_handler(CommandHandler("kipaytest", kipaytest))
     app.add_handler(CommandHandler("kipaystatus", kipaystatus))
     app.add_handler(CommandHandler("kipaysimulate", kipaysimulate))
