@@ -410,6 +410,10 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # a group must never cause group media to be indexed or forwarded to storage.
     if update.effective_chat.type != "private":
         return
+    # Match CodeXBotz's storage model: only configured admins may publish
+    # source posts into the private storage channel and mint share links.
+    if not is_admin(update):
+        return
 
     media, file_type = sin_media.get_media(msg)
     if not media:
