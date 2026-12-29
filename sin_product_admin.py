@@ -9,7 +9,8 @@ import logging
 import secrets
 import time
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
+from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
 from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
