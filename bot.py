@@ -225,9 +225,10 @@ async def protection_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else None
     chat_id = update.effective_chat.id if update.effective_chat else None
-    logger.info("Received /start from user_id=%s chat_id=%s", user_id, chat_id)
+    logger.info("START_HANDLER_ENTERED user_id=%s chat_id=%s", user_id, chat_id)
     storage.register_user(update.effective_user)
     user_record = storage.get_user(update.effective_user.id)
+    logger.info("USER_DATA_PROCESSED user_id=%s chat_id=%s", user_id, chat_id)
     if user_record and user_record["is_banned"]:
         await update.effective_message.reply_text("⛔ Akun kamu diblokir dari penggunaan bot.")
         return
@@ -718,9 +719,21 @@ async def batch_upload_callback(update: Update, context: ContextTypes.DEFAULT_TY
 async def auto_delete(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int):
     await asyncio.sleep(DELETE_AFTER)
     try:
+        # Shared-file cleanup must never target a menu pointer, even if a caller
+        # accidentally passes a stale/wrong message_id.
+        import sin_district
+        if sin_district.is_menu_message(chat_id, message_id):
+            logger.error(
+                "MAIN_MENU_DELETE_DETECTED source=auto_delete chat_id=%s message_id=%s action=blocked",
+                chat_id, message_id,
+            )
+            return
         await context.bot.delete_message(chat_id=chat_id, message_id=message_id)
     except TelegramError:
-        logger.info("Auto-delete skipped for %s/%s", chat_id, message_id)
+        logger.exception(
+            "Auto-delete Telegram API failure chat_id=%s message_id=%s exception=TelegramError",
+            chat_id, message_id,
+        )
 
 
 def main():
