@@ -129,7 +129,7 @@ Admin-only commands are registered in `sin_admin.py`. Use `/help` as an admin to
 - File: `/files`, `/fileinfo`, `/searchfile`, `/deletefile`, `/storage`, `/cleanup`
 - Batch: `/batches`, `/batchinfo`, `/deletebatch`, `/searchbatch`, `/batch_stats`, `/setbatchlimit`
 - Broadcast: `/broadcast <TEXT>`, `/cancelbroadcast`, `/broadcaststats`
-- Configuration: `/setwelcome`, `/getwelcome`, `/setlogchannel`, `/setmaintenance`, `/botinfo`
+- Configuration: `/setlogchannel`, `/setmaintenance`, `/botinfo`
 - Monitoring: `/stats`, `/uptime`, `/ping`, `/system`, `/activity`, `/logs`
 - Database: `/backup`, `/dbstats`, `/dbcheck`, `/health`
 
@@ -182,14 +182,14 @@ Welcome buttons:
 - **FILE SHARE** — explains how to upload media and create a reusable link; the original upload/deep-link handlers remain active.
 - **REPORT BUG/CS** — opens a categorized support report flow. Reports store user ID, username, name, category, text, timestamp, and delivery status in the existing SQLite database. Admin notifications are sent to configured \`ADMIN_IDS\`; \`/reports\` lists recent reports.
 
-The welcome message uses the existing `welcome_text` setting configured with `/setwelcome`. Use `{first_name}` in that text to insert the customer's first name. Welcome and store banners are stored as Telegram file IDs in SQLite and can be changed by admins without source edits.
+The welcome text is the built-in SIN DISTRICT default. Menu banners remain stored as Telegram file IDs in SQLite and can be changed by admins without source edits.
 
 SIN DISTRICT customer menu:
 - **LIST VIP** — one-time product selection. The existing catalogue, products, prices, and single-selection behavior are preserved. Selecting a product opens a per-product sample preview and confirmation screen before the QRIS invoice is created. The confirmation is tied to the Telegram user, product ID, quoted price, and a 30-minute session; price and stock are revalidated in the same SQLite transaction that creates the order. There are no quantity controls or clear-selection button in this mode.
 - **BORONG VIP** — independent multi-selection cart. Tapping a product toggles it on/off; selected buttons use green styling, unselected buttons use blue styling, and only this mode has **KOSONGKAN PILIHAN**.
 - **RIWAYAT ORDER** — customer order history and tracker.
 - **HELP / CUSTOMER SERVICE** — contact support.
-- **KEMBALI KE WELCOME** — returns to the landing page.
+- **KEMBALI KE MENU UTAMA** — returns to the default store menu.
 
 Menu layouts use up to two inline buttons per row (the original LIST VIP product catalogue remains one product per row). Welcome, SIN DISTRICT, LIST VIP, and BORONG VIP each have independent optional banners. When a banner is absent, the bot falls back to a text menu. Banner records are keyed by banner type and (for product samples) the database `PRODUCT_ID`; they include the Telegram `file_id`, admin ID, and update timestamp. The image itself remains hosted by Telegram and is not committed to Git. Banner replacement is an upsert after a valid photo is received, so a failed upload does not remove the previous image.
 
