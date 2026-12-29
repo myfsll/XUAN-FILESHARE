@@ -9,7 +9,6 @@ import sin_fileshare_db as db
 
 logger = logging.getLogger("sin-banners")
 BANNER_TYPES = {
-    "welcome": "Welcome",
     "district": "SIN DISTRICT menu",
     "listvip": "LIST VIP",
     "bulkvip": "BORONG VIP",
