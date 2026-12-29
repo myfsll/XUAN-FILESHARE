@@ -222,6 +222,9 @@ async def protection_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ================= /START =================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id if update.effective_user else None
+    chat_id = update.effective_chat.id if update.effective_chat else None
+    logger.info("Received /start from user_id=%s chat_id=%s", user_id, chat_id)
     storage.register_user(update.effective_user)
     user_record = storage.get_user(update.effective_user.id)
     if user_record and user_record["is_banned"]:
@@ -293,10 +296,28 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    # Plain /start opens the existing SIN DISTRICT menu directly.
+    # Plain /start always renders the existing SIN DISTRICT menu directly.
     # FileShare deep links above keep their original delivery behavior.
     import sin_district
-    await sin_district.show_shop_menu(update, context)
+    try:
+        await sin_district.show_shop_menu(update, context)
+    except Exception:
+        logger.exception(
+            "SIN DISTRICT menu rendering failed for /start user_id=%s chat_id=%s",
+            user_id, chat_id,
+        )
+        try:
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text="SIN DISTRICT — DIGITAL STORE\nPilih layanan toko yang ingin kamu gunakan.",
+                reply_markup=sin_district._main_keyboard(),
+            )
+            logger.info("SIN DISTRICT emergency menu sent for user_id=%s chat_id=%s", user_id, chat_id)
+        except TelegramError:
+            logger.exception(
+                "Emergency SIN DISTRICT menu send failed for user_id=%s chat_id=%s",
+                user_id, chat_id,
+            )
 
 
 # ================= FILE UPLOAD =================
