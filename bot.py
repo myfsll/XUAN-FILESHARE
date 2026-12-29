@@ -298,10 +298,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    # Plain /start always opens the welcome landing page. FileShare deep
-    # links continue to be handled by the original delivery path above.
-    from sin_welcome import show_welcome
-    await show_welcome(update, context)
+    # Plain /start opens the existing SIN DISTRICT menu directly.
+    # FileShare deep links above keep their original delivery behavior.
+    import sin_district
+    await sin_district.show_shop_menu(update, context)
 
 
 # ================= FILE UPLOAD =================
