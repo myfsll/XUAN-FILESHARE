@@ -595,6 +595,7 @@ async def productbanners_command(update, context):
     await update.effective_message.reply_text("<b>BANNER PRODUK</b>\n" + "\n".join(lines), parse_mode="HTML")
 
 
+ 
 def register(app):
     """Register banner management commands."""
     init_db()
