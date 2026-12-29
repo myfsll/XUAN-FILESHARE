@@ -763,20 +763,13 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
             raise
 
 
-async def show_shop_menu(update, context, edit=False, include_welcome=True):
-    if include_welcome:
-        import sin_welcome
-        text = sin_welcome.render_welcome(
-            update.effective_user,
-            "<b>SIN DISTRICT — DIGITAL STORE</b>\\n"
-            "Pilih layanan toko yang ingin kamu gunakan.",
-        )
-    else:
-        # /start sends the customizable welcome as a separate message.
-        text = (
-            "<b>SIN DISTRICT — DIGITAL STORE</b>\\n"
-            "Silakan pilih layanan yang ingin kamu gunakan melalui tombol di bawah."
-        )
+async def show_shop_menu(update, context, edit=False):
+    # Built-in welcome is intentionally static; legacy custom welcome settings
+    # are removed during database initialization and are never read here.
+    text = (
+        "<b>SIN DISTRICT — DIGITAL STORE</b>\\n"
+        "Silakan pilih layanan yang ingin kamu gunakan melalui tombol di bawah."
+    )
     import sin_banners
     markup = _main_keyboard()
     chat_id = update.effective_chat.id
