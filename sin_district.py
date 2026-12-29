@@ -11,7 +11,8 @@ import time
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardMarkup
+from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import CommandHandler, CallbackQueryHandler
