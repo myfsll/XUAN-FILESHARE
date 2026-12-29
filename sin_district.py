@@ -767,7 +767,7 @@ async def show_shop_menu(update, context, edit=False):
     import sin_welcome
     text = sin_welcome.render_welcome(
         update.effective_user,
-        "<b>SIN DISTRICT — DIGITAL STORE</b>\\n"
+        "<b>SIN DISTRICT — DIGITAL STORE</b>\n"
         "Pilih layanan toko yang ingin kamu gunakan.",
     )
     import sin_banners
