@@ -4,6 +4,7 @@ The existing SIN DISTRICT keyboard and navigation are deliberately untouched.
 """
 import html
 import string
+import sqlite3
 
 import sin_fileshare_db as db
 from telegram.ext import CommandHandler
@@ -21,7 +22,11 @@ def _admin(update):
 
 
 def render_welcome(user, fallback=DEFAULT_WELCOME):
-    template = db.get_setting("welcome_message", "") or fallback
+    try:
+        template = db.get_setting("welcome_message", "") or fallback
+    except sqlite3.Error:
+        # Unit-test/early-startup databases may not have completed migrations yet.
+        template = fallback
     first = html.escape(getattr(user, "first_name", "") or "Pengguna")
     last = html.escape(getattr(user, "last_name", "") or "")
     username = getattr(user, "username", None)
