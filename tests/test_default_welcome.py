@@ -57,7 +57,10 @@ class DefaultWelcomeTests(unittest.TestCase):
         api.edit_message_caption.assert_not_awaited()
         args = api.send_message.await_args.kwargs
         self.assertEqual(args["chat_id"], 123)
-        self.assertIn("Halo, Test 👑 ! ✨", args["text"])
+        self.assertIn("Halo, Test 👑! ✨", args["text"])
+        self.assertIn("USER ID     : 123", args["text"])
+        self.assertIn("STATUS      : 0 VIP", args["text"])
+        self.assertIn("SALDO       : Rp0", args["text"])
         self.assertIn("━━━━━━━━━━━━━━━━━━━━\nᅠSilahkan lanjut", args["text"])
         self.assertNotIn("/n", args["text"])
         self.assertNotIn("\\n", args["text"])
