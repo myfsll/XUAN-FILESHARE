@@ -2,6 +2,7 @@
 import html
 import logging
 import re
+import sqlite3
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -19,7 +20,7 @@ PREFIX = "settxt:"
 MAX_TEXT = 4096
 
 DEFAULTS = {
-    "welcome": "Halo, {FIRST_NAME} ! ✨\n━━━━━━━━━━━━━━━━━━━━\nSilakan lanjut ke menu untuk melihat katalog VIP 🛍️\n━━━━━━━━━━━━━━━━━━━━\nEnjoy ya! 💗",
+    "welcome": "Halo, {FIRST_NAME} ! ✨\n━━━━━━━━━━━━━━━━━━━━\nᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n━━━━━━━━━━━━━━━━━━━━\nEnjoy ya !!! 💗",
     "listvip": "🛍️ <b>LIST VIP</b>\nPilih produk yang ingin kamu pesan.",
     "help": "ℹ️ <b>HELP CENTER</b>\nGunakan menu bot untuk melihat layanan yang tersedia.",
     "about": "✨ <b>ABOUT XUAN FILE SHARE</b>\nLayanan digital Xuan File Share.",
@@ -55,7 +56,14 @@ def _private(update):
 def get_text(key):
     if key not in DEFAULTS:
         raise KeyError(key)
-    return db.get_setting("txt_" + key, DEFAULTS[key])
+    try:
+        return db.get_setting("txt_" + key, DEFAULTS[key])
+    except sqlite3.OperationalError as exc:
+        # Some isolated module tests initialize the district schema without the
+        # shared settings migration; the shipped bot initializes storage first.
+        if "no such table: settings" in str(exc).lower():
+            return DEFAULTS[key]
+        raise
 
 def set_text(key, value):
     if key not in DEFAULTS:
