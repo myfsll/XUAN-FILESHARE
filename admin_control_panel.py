@@ -64,15 +64,14 @@ def _kb(rows):
     return build_keyboard([[ _btn(label, action) for label, action in row ] for row in rows])
 
 def _main_keyboard():
-    # The root panel exposes the six original modules plus SET TXT.
+    # Exactly six top-level modules; SET TXT and Cashback are nested in config.
     return _kb([
-        [("PRODUCT MANAGE", "products")],
-        [("ORDER MANAGE", "orders")],
-        [("PAYMENT SETTINGS", "payments")],
-        [("USER MANAGE", "users")],
-        [("BROADCAST MANAGE", "broadcast")],
-        [("BOT CONFIGURATION", "config")],
-        [("📝 SET TXT", "set_txt")],
+        [("📦 PRODUCT MANAGE", "products")],
+        [("🛒 ORDER MANAGE", "orders")],
+        [("💳 PAYMENT SETTINGS", "payments")],
+        [("👥 USER MANAGE", "users")],
+        [("📢 BROADCAST MANAGE", "broadcast")],
+        [("⚙️ BOT CONFIGURATION", "config")],
     ])
 
 def _back():
@@ -81,31 +80,27 @@ def _back():
 def _section_keyboard(section):
     menus = {
         "products": [
-            [("PRODUCT CATALOG", "product_list")],
-            [("CATEGORY SETTINGS", "categories"), ("PRODUCT FILES", "files")],
-            [("PROMO & DISCOUNT", "promo")],
+            [("📦 OPEN PRODUCT CATALOG", "product_list")],
+            [("PRODUCT FILES", "files")],
         ],
-        "orders": [
-            [("ORDER RECORDS", "order_list")],
-            [("TESTIMONIAL / DELIVERY STATUS", "testimonial")],
-        ],
-        "payments": [
-            [("PAYMENT HISTORY", "payment_list")],
-            [("PAYMENT & PROMO INFO", "promo")],
-        ],
+        "orders": [[("📋 VIEW RECENT ORDERS", "order_list")]],
+        "payments": [[("💳 PAYMENT HISTORY", "payment_list")]],
         "users": [
-            [("USER LIST", "user_list")],
+            [("👥 VIEW ALL USERS", "user_list")],
+            [("🔎 SEARCH USER BY ID", "user_search")],
+            [("📊 USER STATISTICS", "user_stats")],
         ],
         "broadcast": [
-            [("CREATE TEXT BROADCAST", "broadcast_create")],
-            [("BROADCAST HISTORY", "broadcast_history")],
+            [("✍️ CREATE TEXT BROADCAST", "broadcast_create")],
+            [("📜 BROADCAST HISTORY", "broadcast_history")],
         ],
         "config": [
-            [("GENERAL SETTINGS", "config_settings")],
-            [("CHANNEL SETTINGS", "channels"), ("COMMAND SETTINGS", "commands")],
-            [("HELP SETTINGS", "help"), ("SECURITY", "security")],
+            [("📝 SET TXT MANAGEMENT", "set_txt")],
             [("👛 CASHBACK MANAGEMENT", "cashback")],
-            [("SYSTEM LOGS", "logs"), ("BACKUP & DATABASE", "backup")],
+            [("⚙️ GENERAL SETTINGS", "config_settings")],
+            [("CHANNEL SETTINGS", "channels")],
+            [("SYSTEM LOGS", "logs")],
+            [("BACKUP & DATABASE", "backup")],
         ],
     }
     return _kb(menus.get(section, []) + [[("BACK", "home"), ("MAIN MENU", "home")]])
@@ -168,15 +163,74 @@ async def _render(query, context, action):
         await query.edit_message_text("<b>PRODUCT MANAGEMENT</b>\n\n"+body, reply_markup=_kb([[("OPEN PRODUCT LIST", "product_list")],[("MAIN MENU","home")]]), parse_mode="HTML")
         return
     if action == "product_list":
-        with db.connection() as conn:
-            rows = conn.execute("SELECT product_id,name,price,active,stock FROM district_products ORDER BY product_id DESC LIMIT 20").fetchall()
-        body = "\n".join(f"#{r['product_id']} {html.escape(r['name'])} | Rp{r['price']:,} | {'ON' if r['active'] else 'OFF'} | stock {r['stock']}" for r in rows) or "Belum ada produk."
-        await query.edit_message_text("<b>PRODUCT DATABASE</b>\n"+body, reply_markup=_back(), parse_mode="HTML")
+        # Reuse the existing product-admin session, callback and audit workflow.
+        import sin_product_admin
+        await sin_product_admin._show_list(query.message, context, page=0, edit=True)
         return
     if action == "user_list":
         rows = db.list_users(20, 0)
-        body = "\n".join(f"{r['user_id']} | @{html.escape(r['username'] or '-')} | {'BANNED' if r['is_banned'] else 'ACTIVE'}" for r in rows) or "Belum ada pengguna."
-        await query.edit_message_text("<b>USER MANAGEMENT</b>\n"+body+"\n\nUntuk aksi ban/unban gunakan /ban dan /unban sampai workflow tombol tersedia.", reply_markup=_back(), parse_mode="HTML")
+        lines = ["<b>USER MANAGEMENT</b>"]
+        buttons = [[("🔎 SEARCH USER BY ID", "user_search")]]
+        for user in rows:
+            lines.append(
+                f"<code>{user['user_id']}</code> | @{html.escape(user['username'] or '-')} | "
+                f"{'BANNED' if user['is_banned'] else 'ACTIVE'}"
+            )
+            buttons.append([(f"VIEW {user['user_id']}", f"user_view:{user['user_id']}")])
+        if not rows:
+            lines.append("Belum ada pengguna.")
+        buttons.append([("BACK", "users")])
+        await query.edit_message_text("\n".join(lines), reply_markup=_kb(buttons), parse_mode="HTML")
+        return
+    if action == "user_search":
+        context.user_data["xap_user_search"] = True
+        await query.edit_message_text("Kirim USER ID berupa angka untuk mencari pengguna.", reply_markup=_back())
+        return
+    if action == "user_stats":
+        stats = db.user_counts()
+        await query.edit_message_text(
+            f"<b>USER STATISTICS</b>\nTotal: {stats['total'] or 0}\n"
+            f"Aktif 30 hari: {stats['active'] or 0}\nBanned: {stats['banned'] or 0}",
+            reply_markup=_back(), parse_mode="HTML")
+        return
+    if action.startswith("user_view:"):
+        uid = int(action.split(":", 1)[1])
+        user = db.get_user(uid)
+        if not user:
+            await query.edit_message_text("Pengguna tidak ditemukan.", reply_markup=_back())
+            return
+        verb = "unban" if user["is_banned"] else "ban"
+        label = "UNBLOCK USER" if verb == "unban" else "BLOCK USER"
+        await query.edit_message_text(
+            f"<b>USER PROFILE</b>\nID: <code>{uid}</code>\n"
+            f"Username: @{html.escape(user.get('username') or '-')}\n"
+            f"Nama: {html.escape(user.get('first_name') or '-')}\n"
+            f"Status: <b>{'BANNED' if user['is_banned'] else 'ACTIVE'}</b>",
+            reply_markup=_kb([[(label, f"user_confirm:{verb}:{uid}")],
+                              [("BACK", "user_list")]]), parse_mode="HTML")
+        return
+    if action.startswith("user_confirm:"):
+        _, verb, raw_uid = action.split(":", 2)
+        uid = int(raw_uid)
+        await query.edit_message_text(
+            f"Konfirmasi {'blokir' if verb == 'ban' else 'buka blokir'} pengguna {uid}?",
+            reply_markup=_kb([[("✅ CONFIRM", f"user_apply:{verb}:{uid}")],
+                              [("❌ CANCEL", f"user_view:{uid}")]]))
+        return
+    if action.startswith("user_apply:"):
+        _, verb, raw_uid = action.split(":", 2)
+        uid = int(raw_uid)
+        import bot
+        if verb not in {"ban", "unban"} or (verb == "ban" and uid in bot.ADMIN_IDS):
+            await query.edit_message_text("Aksi pengguna tidak valid atau tidak diizinkan.", reply_markup=_back())
+            return
+        if not db.set_user_banned(uid, verb == "ban"):
+            await query.edit_message_text("Pengguna tidak ditemukan; tidak ada perubahan.", reply_markup=_back())
+            return
+        await query.edit_message_text(
+            f"✅ Status pengguna {uid} berhasil diperbarui.",
+            reply_markup=_kb([[("VIEW USER", f"user_view:{uid}")],
+                              [("BACK TO USERS", "user_list")]]))
         return
     if action == "files":
         with db.connection() as conn:
@@ -221,12 +275,40 @@ async def _render(query, context, action):
         await query.edit_message_text("<b>RECENT DELIVERY LOGS</b>\n"+body, reply_markup=_back(), parse_mode="HTML")
         return
     if action == "broadcast_create":
-        await query.edit_message_text("Broadcast aman saat ini tersedia melalui /broadcast: sistem membuat preview dan meminta konfirmasi sebelum mengirim. Media broadcast belum diimplementasikan.", reply_markup=_back())
+        context.user_data["xap_broadcast_input"] = True
+        await query.edit_message_text(
+            "Kirim isi broadcast teks. Bot akan membuat preview dan meminta konfirmasi sebelum pengiriman.",
+            reply_markup=_back())
         return
     if action == "order_list":
+        import sin_district
+        rows = sin_district.list_recent_orders(20)
+        if not rows:
+            await query.edit_message_text("Belum ada order.", reply_markup=_back())
+            return
+        lines = ["<b>RECENT ORDERS — READ ONLY</b>"]
+        buttons = []
+        for order in rows:
+            ref = str(order.get("order_ref") or order.get("order_id") or "")
+            lines.append(
+                f"{html.escape(ref)} | {html.escape(str(order.get('status') or '-'))} | "
+                f"Rp{int(order.get('total') or 0):,}"
+            )
+            if ref:
+                buttons.append([(f"VIEW {ref[:24]}", f"order_view:{ref}")])
+        buttons.append([("BACK", "orders")])
+        await query.edit_message_text("\n".join(lines), reply_markup=_kb(buttons), parse_mode="HTML")
+        return
+    if action.startswith("order_view:"):
+        import sin_district
+        ref = action.split(":", 1)[1]
+        order = sin_district.get_order(ref)
+        if not order:
+            await query.edit_message_text("Order tidak ditemukan.", reply_markup=_back())
+            return
         await query.edit_message_text(
-            "ORDER RECORDS\nRiwayat order dikelola oleh modul district/order yang sudah ada. Status pembayaran tetap dikonfirmasi oleh gateway; tidak tersedia perubahan status manual.",
-            reply_markup=_back())
+            "<b>ORDER DETAIL — READ ONLY</b>\n\n" + html.escape(str(sin_district.format_order(order))),
+            reply_markup=_kb([[("BACK TO ORDERS", "order_list")]]), parse_mode="HTML")
         return
     if action == "broadcast_history":
         with db.connection() as conn:
@@ -268,6 +350,41 @@ async def panel_callback(update, context):
         log.exception("Admin panel action failed: admin=%s action=%s", q.from_user.id, action)
         await q.edit_message_text("Operasi gagal. Data tidak diubah jika transaksi database gagal. Periksa log server.", reply_markup=_back())
 
+async def panel_input_handler(update, context):
+    if not _authorized(update) or not _private(update):
+        return
+    message = update.effective_message
+    raw = (message.text or "").strip()
+    if context.user_data.pop("xap_user_search", False):
+        if not raw.isdigit() or int(raw) <= 0:
+            context.user_data["xap_user_search"] = True
+            await message.reply_text("USER ID tidak valid. Kirim angka positif.")
+            return
+        user = db.get_user(int(raw))
+        if not user:
+            await message.reply_text("Pengguna tidak ditemukan.", reply_markup=_back())
+            return
+        await message.reply_text(
+            f"USER PROFILE\nID: {user['user_id']}\n"
+            f"Username: @{user.get('username') or '-'}\n"
+            f"Status: {'BANNED' if user['is_banned'] else 'ACTIVE'}",
+            reply_markup=_kb([[("VIEW / MANAGE USER", f"user_view:{user['user_id']}")],
+                              [("CANCEL", "users")]]))
+        return
+    if context.user_data.pop("xap_broadcast_input", False):
+        if not raw or len(raw) > 4096:
+            context.user_data["xap_broadcast_input"] = True
+            await message.reply_text("Pesan kosong atau terlalu panjang. Kirim teks maksimal 4096 karakter.")
+            return
+        context.args = [raw]
+        import sin_admin
+        await sin_admin.broadcast(update, context)
+
+
 def register(application):
     application.add_handler(CommandHandler("admin", open_panel))
     application.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^xap:"))
+    application.add_handler(
+        MessageHandler(filters.TEXT & ~filters.COMMAND, panel_input_handler),
+        group=2,
+    )
