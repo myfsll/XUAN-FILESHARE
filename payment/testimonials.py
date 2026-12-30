@@ -111,10 +111,21 @@ async def publish_testimonial(application, order_ref):
 
     order = sin_district.get_order(order_ref)
     payment = payment_store.get_payment_by_ref(order_ref)
-    if not order or not payment or str(payment.get("status", "")).lower() != "paid":
+    if not order or not payment:
+        logger.info("[TESTIMONIAL] Skipped: order/payment record missing order_ref=%s", order_ref)
         return False
-    if order["status"] in {"cancelled", "expired", "payment_failed", "creating_payment", "awaiting_payment"}:
+    if str(payment.get("status", "")).lower() != "paid":
+        logger.info("[TESTIMONIAL] Skipped: payment is not PAID order_ref=%s status=%s",
+                    order_ref, payment.get("status"))
         return False
+    # Payment status is stored first, then mark_paid moves the district order
+    # into preparing. Only post-payment states are eligible for publication.
+    eligible_order_states = {"paid", "preparing", "delivering", "delivery_failed", "completed"}
+    if order.get("status") not in eligible_order_states:
+        logger.warning("[TESTIMONIAL] Skipped: order is not in a successful state order_ref=%s status=%s",
+                       order_ref, order.get("status"))
+        return False
+    logger.info("[TESTIMONIAL] Triggered: %s", order_ref)
     logger.info("[TESTIMONIAL] Preparing testimonial order_ref=%s", order_ref)
     channel_id = configured_channel_id()
     if not channel_id:
@@ -125,7 +136,8 @@ async def publish_testimonial(application, order_ref):
                    ) VALUES(?,'PENDING','Channel testimoni belum dikonfigurasi')""",
                 (str(order_ref),),
             ).rowcount
-        logger.warning("Testimonial channel not configured; order %s remains pending", order_ref)
+        logger.warning("[TESTIMONIAL] CH_TESTIMONIAL is not configured; order remains pending order_ref=%s",
+                       order_ref)
         if inserted:
             await _notify_admins(
                 application,
@@ -148,8 +160,8 @@ async def publish_testimonial(application, order_ref):
             )
         return False
 
-    logger.info("[TESTIMONIAL] Target channel configured order_ref=%s channel_id=%s",
-                order_ref, channel_id)
+    logger.info("[TESTIMONIAL] Sending to CH_TESTIMONIAL channel_id=%s order_ref=%s",
+                channel_id, order_ref)
     with db.connection() as conn:
         conn.execute(
             """INSERT OR IGNORE INTO district_testimonial_publications(order_ref,status,channel_id)
@@ -221,12 +233,12 @@ async def publish_testimonial(application, order_ref):
                    WHERE order_ref=? AND status='SENDING'""",
                 (str(exc)[:1000], str(order_ref)),
             )
-        logger.exception("[TESTIMONIAL] Delivery failed order_ref=%s channel_id=%s error=%s",
+        logger.exception("[TESTIMONIAL] Failed: %s channel_id=%s error=%s",
                          order_ref, channel_id, exc)
         await _notify_admins(application, f"⚠️ Testimoni SIN DISTRICT gagal dipublikasikan untuk order {order_ref}. Gunakan /retrytestimoni {order_ref}.")
         return False
 
-    logger.info("[TESTIMONIAL] Message successfully delivered order_ref=%s channel_id=%s message_id=%s",
+    logger.info("[TESTIMONIAL] Successfully delivered: %s channel_id=%s message_id=%s",
                 order_ref, channel_id, sent.message_id)
     with db.connection() as conn:
         conn.execute(

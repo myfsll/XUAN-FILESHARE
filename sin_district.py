@@ -1095,6 +1095,8 @@ async def _checkout_listvip(query, context, product_id, session_token):
             user_id, {str(product_id): 1}, idempotency_key=key,
             expected_prices={str(product_id): int(session["quoted_price"])},
         )
+        if not order.get("reused"):
+            logger.info("[ORDER] Order created: %s user_id=%s", order["order_ref"], user_id)
         if order.get("reused"):
             existing = get_order(order["order_ref"], user_id)
             payment = payment_store.get_payment_by_ref(order["order_ref"])
@@ -1219,6 +1221,7 @@ async def _checkout(query, context, mode="bulk"):
     try:
         # create_order re-reads current prices, active state and stock in one DB transaction.
         order = create_order(user_id, cart, voucher)
+        logger.info("[ORDER] Order created: %s user_id=%s", order["order_ref"], user_id)
         gateway = get_gateway()
         payment_mode = os.getenv("KIPAY_MODE", "").strip().lower()
         if payment_mode not in {"sandbox", "production"}:

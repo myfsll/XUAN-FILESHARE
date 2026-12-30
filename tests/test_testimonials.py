@@ -1,5 +1,9 @@
 import asyncio
+import hashlib
+import hmac
+import json
 import os
+from datetime import datetime, timezone
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -11,6 +15,7 @@ import sin_fileshare_db as db
 import sin_district
 from payment import store as payment_store
 from payment import testimonials
+from payment import webhook
 
 
 class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
@@ -251,6 +256,102 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         publication = testimonials.get_publication(order["order_ref"])
         self.assertEqual(publication["status"], "FAILED")
         self.assertIn("numeric Telegram channel ID", publication["last_error"])
+
+
+    async def test_verified_paid_webhook_publishes_to_configured_channel_once(self):
+        order = sin_district.create_order(self.user_id, {str(self.product_a): 1})
+        trx_id = "SBX-WEBHOOK-" + order["order_ref"]
+        sin_district.attach_payment(order["order_ref"], {
+            "trx_id": trx_id,
+            "amount": order["total"],
+            "status": "pending",
+            "provider": "qris",
+        })
+        gateway = SimpleNamespace(get_transaction=AsyncMock(return_value={
+            "trx_id": trx_id,
+            "amount": order["total"],
+            "note": order["order_ref"],
+            "status": "paid",
+            "provider": "qris",
+        }))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=804))
+        app = self._application(send)
+
+        async def signed_request(delivery_id):
+            payload = {
+                "event": "transaction.paid",
+                "transaction": {"trx_id": trx_id},
+            }
+            raw = json.dumps(payload, separators=(",", ":")).encode()
+            timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            signed = timestamp.encode() + b"." + delivery_id.encode() + b"." + raw
+            signature = hmac.new(b"test-secret", signed, hashlib.sha256).hexdigest()
+            request = SimpleNamespace(
+                content_type="application/json",
+                headers={
+                    "X-Webhook-Event": "transaction.paid",
+                    "X-Webhook-Delivery": delivery_id,
+                    "X-Webhook-Timestamp": timestamp,
+                    "X-Webhook-Signature": "sha256=" + signature,
+                },
+                read=AsyncMock(return_value=raw),
+            )
+            return await webhook.webhook_handler(request)
+
+        with patch.dict(os.environ, {"KIPAY_WEBHOOK_SECRET": "test-secret"}), \
+             patch("payment.webhook._application", app), \
+             patch("payment.webhook.get_gateway", return_value=gateway), \
+             patch("sin_district.deliver_paid_order", new=AsyncMock()):
+            first = await signed_request("delivery-paid-1")
+            second = await signed_request("delivery-paid-2")
+
+        self.assertEqual(first.status, 200)
+        self.assertEqual(second.status, 200)
+        self.assertEqual(payment_store.get_payment_by_ref(order["order_ref"])["status"], "paid")
+        self.assertEqual(sin_district.get_order(order["order_ref"])["status"], "preparing")
+        send.assert_awaited_once()
+        self.assertEqual(send.await_args.kwargs["chat_id"], self.channel_id)
+        publication = testimonials.get_publication(order["order_ref"])
+        self.assertEqual(publication["status"], "PUBLISHED")
+        self.assertEqual(publication["telegram_message_id"], 804)
+
+    async def test_paid_webhook_with_gateway_still_pending_does_not_publish(self):
+        order = sin_district.create_order(self.user_id, {str(self.product_a): 1})
+        trx_id = "SBX-WEBHOOK-PENDING-" + order["order_ref"]
+        sin_district.attach_payment(order["order_ref"], {
+            "trx_id": trx_id, "amount": order["total"], "status": "pending"
+        })
+        gateway = SimpleNamespace(get_transaction=AsyncMock(return_value={
+            "trx_id": trx_id,
+            "amount": order["total"],
+            "note": order["order_ref"],
+            "status": "pending",
+        }))
+        send = AsyncMock()
+        payload = {"event": "transaction.paid", "transaction": {"trx_id": trx_id}}
+        raw = json.dumps(payload, separators=(",", ":")).encode()
+        timestamp = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        delivery = "delivery-pending-1"
+        signed = timestamp.encode() + b"." + delivery.encode() + b"." + raw
+        signature = hmac.new(b"test-secret", signed, hashlib.sha256).hexdigest()
+        request = SimpleNamespace(
+            content_type="application/json",
+            headers={
+                "X-Webhook-Event": "transaction.paid",
+                "X-Webhook-Delivery": delivery,
+                "X-Webhook-Timestamp": timestamp,
+                "X-Webhook-Signature": "sha256=" + signature,
+            },
+            read=AsyncMock(return_value=raw),
+        )
+        with patch.dict(os.environ, {"KIPAY_WEBHOOK_SECRET": "test-secret"}), \
+             patch("payment.webhook.get_gateway", return_value=gateway), \
+             patch("payment.webhook._application", self._application(send)):
+            response = await webhook.webhook_handler(request)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(payment_store.get_payment_by_ref(order["order_ref"])["status"], "pending")
+        send.assert_not_awaited()
+        self.assertIsNone(testimonials.get_publication(order["order_ref"]))
 
     async def test_callback_ignores_only_message_not_modified_bad_request(self):
         message = SimpleNamespace(
