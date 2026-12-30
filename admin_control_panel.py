@@ -1,0 +1,202 @@
+"""Interactive admin control center for XUAN FILE SHARE.
+
+The panel exposes persistent operations already backed by the project's SQLite
+services. Sensitive payment state is read-only: this module never marks an
+invoice paid or bypasses gateway/webhook verification.
+"""
+import html
+import logging
+import secrets
+import time
+
+from telegram import InlineKeyboardMarkup
+from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
+from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
+
+import sin_fileshare_db as db
+
+log = logging.getLogger("sin-admin-panel")
+PREFIX = "xap:"
+SESSION = "xap_session"
+TIMEOUT = 600
+
+SECTIONS = {
+    "products": ("PRODUCT MANAGEMENT", ["List products", "Search products", "Product details"]),
+    "categories": ("CATEGORY MANAGEMENT", ["Category schema is not present in this branch; use the existing product catalogue categories where available."]),
+    "orders": ("ORDER MANAGEMENT", ["View order records", "Payment state is gateway-controlled; no manual PAID action is exposed."]),
+    "payments": ("PAYMENT SETTINGS", ["View recent payment records", "Payment credentials are environment-only and never echoed in chat."]),
+    "users": ("USER MANAGEMENT", ["List users", "Search user", "Block user", "Unblock user"]),
+    "broadcast": ("BROADCAST MANAGEMENT", ["Create text broadcast", "Preview and confirm before delivery", "View latest broadcast statistics"]),
+    "files": ("FILE MANAGEMENT", ["List files", "Search files", "File detail"]),
+    "promo": ("PROMO & DISCOUNT", ["Voucher management is exposed only where the existing store schema/service supports it."]),
+    "testimonial": ("TESTIMONIAL SETTINGS", ["View persisted testimonial settings and delivery logs"]),
+    "commands": ("BOT COMMAND SETTINGS", ["Command registration is currently code-defined; this panel does not pretend database flags disable handlers."]),
+    "help": ("HELP & INFORMATION", ["View help center entry point"]),
+    "channels": ("CHANNEL SETTINGS", ["List required channels", "Set log channel", "Validate channel access"]),
+    "config": ("BOT CONFIGURATION", ["Toggle maintenance mode", "Toggle content protection"]),
+    "security": ("SECURITY SETTINGS", ["View configured admins (environment ADMIN_IDS)", "Role editing requires a persistent admin-role migration."]),
+    "logs": ("SYSTEM LOGS", ["View recent delivery and broadcast records"]),
+    "backup": ("BACKUP & DATABASE", ["Database integrity check", "Database statistics", "Create database backup"]),
+}
+
+def _authorized(update):
+    import bot
+    return bool(update.effective_user and update.effective_user.id in bot.ADMIN_IDS)
+
+def _private(update):
+    chat = update.effective_chat
+    return bool(chat and chat.type == "private")
+
+async def _deny(update, query=False):
+    if not _authorized(update) or not _private(update):
+        if query and update.callback_query:
+            await update.callback_query.answer("Admin private chat only.", show_alert=True)
+        elif update.effective_message:
+            await update.effective_message.reply_text("⛔ Admin Panel hanya tersedia untuk admin melalui chat pribadi.")
+        return True
+    return False
+
+def _btn(label, action):
+    return InlineKeyboardButton(label, callback_data=PREFIX + action)
+
+def _kb(rows):
+    return InlineKeyboardMarkup([[ _btn(label, action) for label, action in row ] for row in rows])
+
+def _main_keyboard():
+    rows = [
+        [("DASHBOARD", "dashboard")],
+        [("PRODUCT MANAGEMENT", "products"), ("CATEGORY MANAGEMENT", "categories")],
+        [("ORDER MANAGEMENT", "orders"), ("PAYMENT SETTINGS", "payments")],
+        [("USER MANAGEMENT", "users"), ("BROADCAST MANAGEMENT", "broadcast")],
+        [("FILE MANAGEMENT", "files"), ("PROMO & DISCOUNT", "promo")],
+        [("TESTIMONIAL SETTINGS", "testimonial"), ("BOT COMMAND SETTINGS", "commands")],
+        [("HELP & INFORMATION", "help"), ("CHANNEL SETTINGS", "channels")],
+        [("BOT CONFIGURATION", "config"), ("SECURITY SETTINGS", "security")],
+        [("SYSTEM LOGS", "logs"), ("BACKUP & DATABASE", "backup")],
+        [("REFRESH", "dashboard"), ("CLOSE PANEL", "close")],
+    ]
+    return _kb(rows)
+
+def _back():
+    return _kb([[("BACK", "home"), ("MAIN MENU", "home")]])
+
+def _stats_text():
+    s = db.dashboard_stats()
+    return ("<b>XUAN FILE SHARE — DASHBOARD</b>\n\n"
+            f"Users: <b>{s['users']}</b> (aktif 30 hari: {s['active_users']})\n"
+            f"Files: <b>{s['files']}</b>\nBatches aktif: <b>{s['batches']}</b>\n"
+            f"Successful deliveries: <b>{s['deliveries']}</b>\n"
+            f"Storage terdaftar: <b>{s['storage_bytes']:,} bytes</b>\n"
+            f"Maintenance: <b>{html.escape(db.get_setting('maintenance','OFF'))}</b>\n"
+            f"Content protection: <b>{html.escape(db.get_setting('protect_content','OFF'))}</b>")
+
+async def open_panel(update, context):
+    if await _deny(update): return
+    await update.effective_message.reply_text(
+        "<b> XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\nPilih modul yang ingin dikelola.",
+        reply_markup=_main_keyboard(), parse_mode="HTML")
+
+async def _render(query, context, action):
+    if action in {"home", "dashboard"}:
+        await query.edit_message_text(_stats_text(), reply_markup=_main_keyboard(), parse_mode="HTML")
+        return
+    if action == "close":
+        await query.edit_message_text("Admin Panel ditutup.")
+        return
+    if action == "products":
+        import sin_district
+        rows = sin_district.list_products_for_admin(20) if hasattr(sin_district, "list_products_for_admin") else []
+        if rows:
+            body = "\n".join(f"#{r['product_id']} {html.escape(r['name'])} — Rp{int(r['price']):,} — {'ACTIVE' if r['active'] else 'INACTIVE'}" for r in rows)
+        else:
+            body = "Gunakan panel katalog produk yang sudah ada: /products dan /addproduct. Modul produk tetap memakai database district_products."
+        await query.edit_message_text("<b>PRODUCT MANAGEMENT</b>\n\n"+body, reply_markup=_kb([[("OPEN PRODUCT LIST", "product_list")],[("MAIN MENU","home")]]), parse_mode="HTML")
+        return
+    if action == "product_list":
+        with db.connection() as conn:
+            rows = conn.execute("SELECT product_id,name,price,active,stock FROM district_products ORDER BY product_id DESC LIMIT 20").fetchall()
+        body = "\n".join(f"#{r['product_id']} {html.escape(r['name'])} | Rp{r['price']:,} | {'ON' if r['active'] else 'OFF'} | stock {r['stock']}" for r in rows) or "Belum ada produk."
+        await query.edit_message_text("<b>PRODUCT DATABASE</b>\n"+body, reply_markup=_back(), parse_mode="HTML")
+        return
+    if action == "users":
+        rows = db.list_users(20, 0)
+        body = "\n".join(f"{r['user_id']} | @{html.escape(r['username'] or '-')} | {'BANNED' if r['is_banned'] else 'ACTIVE'}" for r in rows) or "Belum ada pengguna."
+        await query.edit_message_text("<b>USER MANAGEMENT</b>\n"+body+"\n\nUntuk aksi ban/unban gunakan /ban dan /unban sampai workflow tombol tersedia.", reply_markup=_back(), parse_mode="HTML")
+        return
+    if action == "files":
+        with db.connection() as conn:
+            rows = conn.execute("SELECT code,file_type,file_name,file_size FROM shared_files ORDER BY created_at DESC LIMIT 20").fetchall()
+        body = "\n".join(f"{r['code']} | {html.escape(r['file_name'] or r['file_type'])} | {r['file_size'] or 0} bytes" for r in rows) or "Belum ada file."
+        await query.edit_message_text("<b>FILE MANAGEMENT</b>\n"+body+"\n\nPenghapusan aman tersedia melalui /deletefile dengan konfirmasi.", reply_markup=_back(), parse_mode="HTML")
+        return
+    if action == "payments":
+        from payment import store
+        rows = store.list_recent_payments(15)
+        body = "\n".join(f"{html.escape(r['trx_id'])} | {html.escape(r['status'])} | Rp{int(r['amount']):,}" for r in rows) or "Belum ada transaksi."
+        await query.edit_message_text("<b>PAYMENT HISTORY (READ ONLY)</b>\n"+body+"\n\nStatus PAID hanya boleh berasal dari verifikasi gateway/webhook.", reply_markup=_back(), parse_mode="HTML")
+        return
+    if action == "backup":
+        info = db.database_stats()
+        await query.edit_message_text(f"<b>DATABASE</b>\nIntegrity: {html.escape(info['integrity'])}\nTables: {len(info['tables'])}\nPath: <code>{html.escape(info['path'])}</code>\n\nBackup file tersedia melalui /backup.", reply_markup=_back(), parse_mode="HTML")
+        return
+    if action == "config":
+        m = db.get_setting("maintenance", "OFF")
+        p = db.get_setting("protect_content", "OFF")
+        await query.edit_message_text(f"<b>BOT CONFIGURATION</b>\nMaintenance: {m}\nContent protection: {p}", reply_markup=_kb([[("TOGGLE MAINTENANCE", "toggle:maintenance"),("TOGGLE PROTECTION","toggle:protect_content")],[("BACK","home")]]), parse_mode="HTML")
+        return
+    if action.startswith("toggle:"):
+        key = action.split(":",1)[1]
+        if key not in {"maintenance", "protect_content"}:
+            await query.answer("Pengaturan tidak valid.", show_alert=True); return
+        old = db.get_setting(key, "OFF")
+        new = "OFF" if old == "ON" else "ON"
+        db.set_setting(key, new)
+        log.info("admin=%s setting_changed key=%s value=%s", query.from_user.id, key, new)
+        await query.edit_message_text(f"Pengaturan {key} sekarang {new}.", reply_markup=_back())
+        return
+    if action == "channels":
+        channels = db.list_required_channels()
+        body = "\n".join(f"{html.escape(c['title'])} — <code>{html.escape(c['chat_id'])}</code>" for c in channels) or "Belum ada required channel."
+        await query.edit_message_text("<b>CHANNEL SETTINGS</b>\n"+body+"\n\nValidasi channel dan pengelolaan lanjutan tersedia melalui /testchannels, /addchannel, /delchannel.", reply_markup=_back(), parse_mode="HTML")
+        return
+    if action == "logs":
+        with db.connection() as conn:
+            rows = conn.execute("SELECT user_id,file_code,batch_id,success,created_at FROM delivery_events ORDER BY id DESC LIMIT 15").fetchall()
+        body = "\n".join(f"{r['created_at']} | user {r['user_id']} | {'OK' if r['success'] else 'FAIL'} | {r['file_code'] or r['batch_id'] or '-'}" for r in rows) or "Belum ada delivery log."
+        await query.edit_message_text("<b>RECENT DELIVERY LOGS</b>\n"+body, reply_markup=_back(), parse_mode="HTML")
+        return
+    if action == "broadcast":
+        await query.edit_message_text("Broadcast aman saat ini tersedia melalui /broadcast: sistem membuat preview dan meminta konfirmasi sebelum mengirim. Media broadcast belum diimplementasikan.", reply_markup=_back())
+        return
+    if action == "testimonial":
+        await query.edit_message_text("Testimonial: modul payment/testimonials.py mengelola pengiriman. Pengaturan channel/log dapat diperiksa melalui konfigurasi environment dan database settings. Tidak ada tindakan manual untuk memalsukan status pembayaran.", reply_markup=_back())
+        return
+    if action == "security":
+        import bot
+        await query.edit_message_text("<b>SECURITY</b>\nAdmin IDs berasal dari environment ADMIN_IDS:\n"+", ".join(str(x) for x in sorted(bot.ADMIN_IDS))+"\n\nRole granularity dan perubahan admin persisten belum tersedia; tidak ada tombol yang mengubah akses secara tidak aman.", reply_markup=_back(), parse_mode="HTML")
+        return
+    if action == "help":
+        await query.edit_message_text("Pusat bantuan admin tersedia melalui modul admin_help_center.py. Gunakan /adminhelp.", reply_markup=_back())
+        return
+    section = SECTIONS.get(action)
+    if section:
+        await query.edit_message_text("<b>"+html.escape(section[0])+"</b>\n\n"+ "\n".join("• "+html.escape(x) for x in section[1]), reply_markup=_back(), parse_mode="HTML")
+        return
+    await query.edit_message_text("Aksi tidak dikenal.", reply_markup=_back())
+
+async def panel_callback(update, context):
+    if await _deny(update, query=True): return
+    q = update.callback_query
+    if not q.message or q.message.chat_id != q.from_user.id:
+        await q.answer("Panel hanya berlaku di chat pribadi admin.", show_alert=True); return
+    await q.answer()
+    action = q.data[len(PREFIX):]
+    try:
+        await _render(q, context, action)
+    except Exception:
+        log.exception("Admin panel action failed: admin=%s action=%s", q.from_user.id, action)
+        await q.edit_message_text("Operasi gagal. Data tidak diubah jika transaksi database gagal. Periksa log server.", reply_markup=_back())
+
+def register(application):
+    application.add_handler(CommandHandler("admin", open_panel))
+    application.add_handler(CallbackQueryHandler(panel_callback, pattern=r"^xap:"))
