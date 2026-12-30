@@ -70,7 +70,7 @@ def reset_all():
         set_text(key, value)
 
 class _HTMLValidator(HTMLParser):
-    ALLOWED = {"b","strong","i","em","u","s","del","code","pre","a","blockquote","tg-spoiler","span"}
+    ALLOWED = {"b","strong","i","em","u","s","del","code","pre","a","blockquote","tg-spoiler"}
     VOID = set()
     def __init__(self):
         super().__init__(convert_charrefs=True)
