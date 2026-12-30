@@ -823,17 +823,11 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
                 caption=text, reply_markup=reply_markup, parse_mode=parse_mode
             )
         raise TelegramError("Target menu message has neither text nor caption")
-    except BadRequest as exc:
+    except TelegramError as exc:
         if _message_not_modified(exc):
             logger.info("[CALLBACK] Message not modified, safely ignored chat_id=%s message_id=%s",
                         message.chat_id, message.message_id)
             return message
-        logger.exception(
-            "SIN DISTRICT menu edit rejected by Telegram chat_id=%s message_id=%s error=%s",
-            message.chat_id, message.message_id, exc,
-        )
-        raise
-    except TelegramError as exc:
         logger.exception(
             "SIN DISTRICT menu edit failed; sending replacement chat_id=%s message_id=%s error=%s",
             message.chat_id, message.message_id, exc,
@@ -849,7 +843,6 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
                 message.chat_id, exc,
             )
             raise
-
 
 async def _show_shop_menu_locked(update, context, edit=False):
     """Render the main menu and recover safely from stale Telegram message IDs."""
@@ -1284,7 +1277,7 @@ async def _checkout(query, context, mode="bulk"):
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
             except TelegramError:
                 logger.warning("Could not remove QRIS after concurrent cancellation for %s", order["order_ref"], exc_info=True)
-            await context.bot.edit_message_text(
+            await _safe_edit_message_text(context.bot.edit_message_text,
                 chat_id=query.message.chat_id, message_id=instruction.message_id,
                 text="Permintaan pembatalan sedang diproses.\n\nSIN DISTRICT — DIGITAL STORE",
                 reply_markup=_main_keyboard(),
