@@ -29,6 +29,33 @@ CART_KEY = "district_cart"
 INVITE_TTL = max(300, int(os.getenv("DISTRICT_INVITE_TTL", "86400")))
 PAYMENT_TTL_MINUTES = max(5, int(os.getenv("DISTRICT_PAYMENT_TTL_MINUTES", "15")))
 
+async def _delete_invoice_notice_later(bot, chat_id, message_id, delay=10):
+    """Delete only the short-lived invoice notification, never the QRIS message."""
+    await asyncio.sleep(delay)
+    try:
+        await bot.delete_message(chat_id=chat_id, message_id=message_id)
+    except TelegramError:
+        logger.info("Invoice notice already gone or could not be deleted chat_id=%s message_id=%s",
+                    chat_id, message_id, exc_info=True)
+
+
+def _qris_status_caption(order):
+    status = str((order or {}).get("status") or "").lower()
+    if status in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
+        return ("<b>💳 PEMBAYARAN BERHASIL!</b>\\n"
+                "Status: ✅ <b>PAID</b>\\n\\n"
+                "Terima kasih! Pembayaran VIP kamu berhasil diverifikasi.")
+    if status in {"expired", "cancelled", "payment_failed"}:
+        label = "EXPIRED" if status == "expired" else ("DIBATALKAN" if status == "cancelled" else "GAGAL")
+        return ("<b>💳 STATUS PEMBAYARAN</b>\\n"
+                f"Status: ❌ <b>{label}</b>\\n\\n"
+                "Invoice ini sudah tidak dapat dibayar. Silakan buat pesanan baru melalui menu toko.")
+    return ("<b>💳 PEMBAYARAN VIP</b>\\n"
+            "Status: ⏳ <b>MENUNGGU PEMBAYARAN</b>\\n\\n"
+            "Silakan selesaikan pembayaran melalui QRIS di atas.")
+
+
+
 
 def init_db():
     with db.connection() as conn:
@@ -1174,6 +1201,9 @@ async def _checkout_listvip(query, context, product_id, session_token):
             parse_mode=ParseMode.HTML,
         )
         set_order_messages(order["order_ref"], query.message.chat_id, payment_message_id=instruction.message_id)
+        asyncio.create_task(
+            _delete_invoice_notice_later(context.bot, query.message.chat_id, instruction.message_id, 10)
+        )
         if _order(order["order_ref"])["status"] != "awaiting_payment":
             try:
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
@@ -1279,6 +1309,9 @@ async def _checkout(query, context, mode="bulk"):
         )
         set_order_messages(order["order_ref"], query.message.chat_id,
                            payment_message_id=instruction.message_id)
+        asyncio.create_task(
+            _delete_invoice_notice_later(context.bot, query.message.chat_id, instruction.message_id, 10)
+        )
         if _order(order["order_ref"])["status"] != "awaiting_payment":
             try:
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
@@ -1393,16 +1426,22 @@ async def callback(update, context):
                 [_button("REFRESH STATUS", f"district:track:{parts[2]}", "primary")],
                 [_button("MENU TOKO", "district:menu", "danger")],
             ])
-            if (q.message.photo and order.get("qris_message_id") == q.message.message_id
-                    and order.get("payment_message_id")):
-                await _safe_edit_message_text(
-                    context.bot.edit_message_text,
-                    chat_id=order["qris_chat_id"],
-                    message_id=order["payment_message_id"],
-                    text=format_order(order),
-                    reply_markup=kb,
-                    parse_mode=ParseMode.HTML,
-                )
+            if q.message.photo and order.get("qris_message_id") == q.message.message_id:
+                # Serialize repeated taps and edit only the caption of this existing QRIS photo.
+                lock = _MENU_LOCKS.setdefault(f"qris-status:{parts[2]}", asyncio.Lock())
+                async with lock:
+                    latest_order = get_order(parts[2], q.from_user.id)
+                    try:
+                        await context.bot.edit_message_caption(
+                            chat_id=q.message.chat_id,
+                            message_id=q.message.message_id,
+                            caption=_qris_status_caption(latest_order),
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=kb,
+                        )
+                    except BadRequest as exc:
+                        if "message is not modified" not in str(exc).lower():
+                            raise
             else:
                 await _edit_message(q, format_order(order), kb)
         elif action == "cancel" and len(parts) == 3:
