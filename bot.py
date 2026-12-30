@@ -821,6 +821,8 @@ def main():
     app.add_handler(CallbackQueryHandler(batch_upload_callback, pattern=r"^sin_batch_(?:add|finish|cancel)$"))
     import sin_admin
     sin_admin.register(app)
+    import admin_control_panel
+    admin_control_panel.register(app)
     import sin_banners
     sin_banners.register(app)
     import sin_district
