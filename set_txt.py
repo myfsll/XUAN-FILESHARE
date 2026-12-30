@@ -162,7 +162,7 @@ async def _begin(update, context, key):
         return
     context.user_data[SESSION_KEY] = {"key":key, "admin_id":update.effective_user.id, "created_at":time.time()}
     await update.effective_message.reply_text(
-        f"<b>{LABELS[key]}</b>\n\nTeks saat ini:\n{get_text(key)}\n\nSilakan kirim teks baru. Format HTML Telegram didukung. Kirim /cancel untuk membatalkan.",
+        f"<b>{LABELS[key]}</b>\n\nTeks saat ini:\n<pre>{html.escape(get_text(key)[:3000])}</pre>\n\nSilakan kirim teks baru. Format HTML Telegram didukung. Kirim /cancel untuk membatalkan.",
         parse_mode=ParseMode.HTML,
         reply_markup=_kb([[("CANCEL","cancel")]])
     )
@@ -257,7 +257,7 @@ async def callback(update, context):
         if key not in DEFAULTS:
             await q.edit_message_text("Template tidak dikenal.", reply_markup=_menu())
             return
-        context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id}
+        context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id,"created_at":time.time()}
         await q.edit_message_text(f"Silakan kirim teks baru untuk <b>{LABELS[key]}</b>.\n/cancel untuk membatalkan.", parse_mode=ParseMode.HTML, reply_markup=_kb([[("CANCEL","cancel")]]))
     elif action == "all":
         lines = [f"<b>{LABELS[k]}</b>\n<pre>{html.escape(get_text(k)[:250])}</pre>" for k in DEFAULTS]
