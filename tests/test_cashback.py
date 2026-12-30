@@ -99,5 +99,25 @@ class CashbackWalletTests(unittest.TestCase):
         self.assertEqual(cashback.apply_earned(order["order_ref"]),(0,None))
         self.assertEqual(cashback.balance(9),0)
 
+
+    def test_cashback_defaults_off_and_can_be_toggled(self):
+        self.assertEqual(cashback.setting("enabled"),"OFF")
+        cashback.configure("enabled","ON")
+        self.assertEqual(cashback.calculate_earned(10000),0)
+        cashback.configure("rate",10)
+        self.assertEqual(cashback.calculate_earned(10000),1000)
+        cashback.configure("enabled","OFF")
+        self.assertEqual(cashback.calculate_earned(10000),0)
+
+    def test_expired_invoice_restores_reserved_cashback(self):
+        cashback.configure("enabled","ON")
+        cashback.manual_change(10,12,4000,"ADMIN_ADD","Seed")
+        product_id=sin_district.add_product("VIP Test","test",20000,"-100123")
+        order=sin_district.create_order(12,{str(product_id):1},cashback_amount=1500)
+        self.assertEqual(cashback.balance(12),2500)
+        self.assertTrue(sin_district.mark_expired(order["order_ref"]))
+        self.assertEqual(cashback.balance(12),4000)
+        self.assertEqual(cashback.history(12)[0]["kind"],"REFUND_REVERSAL")
+
 if __name__=="__main__":
     unittest.main()
