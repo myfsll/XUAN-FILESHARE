@@ -18,7 +18,7 @@ class SetTxtTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_text_persists_and_reset_restores_default(self):
-        value = "<b>Halo</b> ✨\\nBaris kedua"
+        value = "<b>Halo</b> ✨\nBaris kedua"
         set_txt.validate_text(value)
         set_txt.set_text("welcome", value)
         self.assertEqual(set_txt.get_text("welcome"), value)
@@ -35,7 +35,7 @@ class SetTxtTests(unittest.TestCase):
             self.assertEqual(set_txt.get_text(key), value)
 
     def test_multiline_emoji_html_validation(self):
-        value = "<b>Halo ✨</b>\\n<i>Baris kedua</i>"
+        value = "<b>Halo ✨</b>\n<i>Baris kedua</i>"
         self.assertEqual(set_txt.validate_text(value), value)
 
     def test_empty_and_malformed_html_rejected(self):
