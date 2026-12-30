@@ -165,7 +165,7 @@ def render_text(key, user=None, bot=None, context=None):
         "CASHBACK_BALANCE": "0",
     }
     if context:
-        for tag in ("ORDER_ID","PRODUCT_NAME","PRICE","STATUS","MESSAGE"):
+        for tag in ("ORDER_ID","PRODUCT_NAME","PRICE","STATUS","MESSAGE","VIP_COUNT","CASHBACK_BALANCE"):
             value = context.get(tag.lower())
             if value is not None:
                 values[tag] = str(value)
