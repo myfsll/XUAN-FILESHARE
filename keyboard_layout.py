@@ -60,3 +60,18 @@ def build_adaptive_keyboard(buttons, max_label_length=DEFAULT_TWO_COLUMN_LABEL_L
     if pending:
         rows.append(pending)
     return InlineKeyboardMarkup(rows)
+
+
+def build_keyboard(rows, max_label_length=DEFAULT_TWO_COLUMN_LABEL_LIMIT):
+    """Keep explicit short pairs; give long or crowded labels their own rows."""
+    normalized = []
+    for row in rows:
+        buttons = list(row)
+        if not buttons:
+            continue
+        labels = [str(getattr(button, "text", "")) for button in buttons]
+        if len(buttons) > 2 or any(len(label) > max_label_length for label in labels):
+            normalized.extend([[button] for button in buttons])
+        else:
+            normalized.append(buttons)
+    return InlineKeyboardMarkup(normalized)

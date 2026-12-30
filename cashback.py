@@ -2,6 +2,7 @@
 import html
 import logging
 from telegram import InlineKeyboardMarkup
+from keyboard_layout import build_keyboard
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.ext import CommandHandler, CallbackQueryHandler, MessageHandler, filters
 import sin_fileshare_db as db
@@ -276,7 +277,7 @@ async def input_handler(update,context):
             else:raise ValueError("Format tidak valid.")
         except (ValueError,TypeError,IndexError) as e:await update.effective_message.reply_text(html.escape(str(e)))
 def panel_keyboard():
-    return InlineKeyboardMarkup([
+    return build_keyboard([
     [InlineKeyboardButton("👛 CASHBACK SETTINGS",callback_data=PREFIX+"settings")],
     [InlineKeyboardButton("🟢 ENABLE CASHBACK",callback_data=PREFIX+"enable"),InlineKeyboardButton("🔴 DISABLE CASHBACK",callback_data=PREFIX+"disable")],
     [InlineKeyboardButton("📊 SET CASHBACK RATE",callback_data=PREFIX+"rate")],

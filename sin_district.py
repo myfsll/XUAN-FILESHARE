@@ -1316,7 +1316,8 @@ async def _checkout_listvip(query, context, product_id, session_token, use_cashb
         from io import BytesIO
         photo = BytesIO(qr)
         photo.name = "sin-district-qris.png"
-        kb = InlineKeyboardMarkup([
+        from keyboard_layout import build_keyboard
+        kb = build_keyboard([
             [
                 _button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary"),
                 _button("BATALKAN PESANAN DAN MENU TOKO", f"district:cancel:{order['order_ref']}", "danger"),
@@ -1418,7 +1419,8 @@ async def _checkout(query, context, mode="bulk"):
         from io import BytesIO
         photo = BytesIO(qr)
         photo.name = "sin-district-qris.png"
-        kb = InlineKeyboardMarkup([
+        from keyboard_layout import build_keyboard
+        kb = build_keyboard([
             [
                 _button("CEK STATUS ORDER", f"district:track:{order['order_ref']}", "primary"),
                 _button("BATALKAN PESANAN DAN MENU TOKO", f"district:cancel:{order['order_ref']}", "danger"),
@@ -1534,9 +1536,9 @@ async def callback(update, context):
         elif action == "history":
             rows = list_user_orders(q.from_user.id)
             order_buttons = [_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}", "primary") for r in rows]
-            kb = [order_buttons[i:i + 2] for i in range(0, len(order_buttons), 2)]
-            kb.append([_button("KEMBALI", "district:menu", "danger")])
-            await _edit_message(q, "<b>RIWAYAT ORDER</b>\nPilih pesanan untuk melihat progres.", InlineKeyboardMarkup(kb))
+            from keyboard_layout import build_single_column_keyboard
+            kb = build_single_column_keyboard(order_buttons + [_button("KEMBALI", "district:menu", "danger")])
+            await _edit_message(q, "<b>RIWAYAT ORDER</b>\nPilih pesanan untuk melihat progres.", kb)
         elif action == "help":
             kb = InlineKeyboardMarkup([
                 [InlineKeyboardButton("HUBUNGI ADMIN", url="https://t.me/sinserviceorder", style="danger")],
@@ -1999,11 +2001,10 @@ async def history_command(update, context):
     if not rows:
         await update.effective_message.reply_text("Belum ada riwayat order.")
         return
-    from keyboard_layout import build_adaptive_keyboard, build_single_column_keyboard
+    from keyboard_layout import build_single_column_keyboard
     order_buttons = [_button(f"{r['order_ref']} | Rp{r['total']:,} | {r['status']}", f"district:track:{r['order_ref']}", "primary") for r in rows]
-    kb = list(build_adaptive_keyboard(order_buttons, max_label_length=24).inline_keyboard)
-    kb.extend(build_single_column_keyboard([_button("KEMBALI", "district:menu", "danger")]).inline_keyboard)
-    await update.effective_message.reply_text("Pilih pesanan:", reply_markup=InlineKeyboardMarkup(kb))
+    kb = build_single_column_keyboard(order_buttons + [_button("KEMBALI", "district:menu", "danger")])
+    await update.effective_message.reply_text("Pilih pesanan:", reply_markup=kb)
 
 
 def register(app):

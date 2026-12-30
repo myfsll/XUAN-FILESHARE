@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 
 from telegram import InlineKeyboardMarkup
+from keyboard_layout import build_keyboard
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.error import TelegramError, RetryAfter
 from telegram.ext import CommandHandler, CallbackQueryHandler
@@ -130,7 +131,7 @@ async def deletefile(update, context):
     f = db.get_file(code)
     if not f:
         await update.effective_message.reply_text("File tidak ditemukan."); return
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("KONFIRMASI HAPUS", callback_data=f"adm_del_file:{code}"), InlineKeyboardButton("BATAL", callback_data="adm_cancel")]])
+    kb = build_keyboard([[InlineKeyboardButton("KONFIRMASI HAPUS", callback_data=f"adm_del_file:{code}"), InlineKeyboardButton("BATAL", callback_data="adm_cancel")]])
     await update.effective_message.reply_text("Hapus file dari indeks? File yang direferensikan batch tidak dapat dihapus.", reply_markup=kb)
 
 
@@ -218,7 +219,7 @@ async def deletebatch(update, context):
     bid = context.args[0]
     if not db.get_batch(bid):
         await update.effective_message.reply_text("Batch tidak ditemukan."); return
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("NONAKTIFKAN BATCH", callback_data=f"adm_del_batch:{bid}"), InlineKeyboardButton("BATAL", callback_data="adm_cancel")]])
+    kb = build_keyboard([[InlineKeyboardButton("NONAKTIFKAN BATCH", callback_data=f"adm_del_batch:{bid}"), InlineKeyboardButton("BATAL", callback_data="adm_cancel")]])
     await update.effective_message.reply_text("Nonaktifkan batch? File sumber tidak akan dihapus.", reply_markup=kb)
 
 
@@ -357,7 +358,7 @@ async def broadcast(update, context):
         cur = conn.execute("INSERT INTO broadcast_runs(admin_id,total) VALUES(?,?)", (update.effective_user.id, len(ids)))
         run_id = cur.lastrowid
         conn.executemany("INSERT INTO broadcast_recipients(run_id,user_id) VALUES(?,?)", [(run_id, uid) for uid in ids])
-    kb = InlineKeyboardMarkup([[InlineKeyboardButton("KONFIRMASI KIRIM", callback_data=f"broadcast_confirm:{run_id}"), InlineKeyboardButton("BATAL", callback_data=f"broadcast_cancel:{run_id}")]])
+    kb = build_keyboard([[InlineKeyboardButton("KONFIRMASI KIRIM", callback_data=f"broadcast_confirm:{run_id}"), InlineKeyboardButton("BATAL", callback_data=f"broadcast_cancel:{run_id}")]])
     await update.effective_message.reply_text(f"Konfirmasi broadcast teks ke {len(ids)} pengguna?\n\n{payload}", reply_markup=kb)
     context.application.bot_data[f"broadcast:{run_id}"] = payload
 

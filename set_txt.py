@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from html.parser import HTMLParser
 from telegram import InlineKeyboardMarkup
+from keyboard_layout import build_keyboard
 from telegram.constants import ParseMode
 from telegram.ext import CommandHandler, MessageHandler, CallbackQueryHandler, filters
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
@@ -176,7 +177,7 @@ def render_text(key, user=None, bot=None, context=None):
     return re.sub(r"\{[A-Z_]+\}", "Tidak tersedia", raw)
 
 def _kb(rows):
-    return InlineKeyboardMarkup([[InlineKeyboardButton(text, callback_data=PREFIX+action) for text, action in row] for row in rows])
+    return build_keyboard([[InlineKeyboardButton(text, callback_data=PREFIX+action) for text, action in row] for row in rows])
 
 def _menu():
     rows = [[(LABELS[k], "view:"+k)] for k in DEFAULTS]

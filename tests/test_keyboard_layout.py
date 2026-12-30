@@ -7,6 +7,7 @@ from keyboard_layout import (
     build_two_column_keyboard_strict,
     build_single_column_keyboard,
     build_adaptive_keyboard,
+    build_keyboard,
 )
 
 
@@ -27,6 +28,24 @@ class CompactKeyboardLayoutTests(unittest.TestCase):
         buttons = [InlineKeyboardButton("A", callback_data="a"),
                    InlineKeyboardButton("A VERY LONG BUTTON LABEL", callback_data="b")]
         self.assertEqual([len(row) for row in build_two_column_keyboard_strict(buttons).inline_keyboard], [2])
+
+    def test_explicit_rows_expand_when_labels_are_long_or_crowded(self):
+        buttons = [
+            InlineKeyboardButton("CEK STATUS ORDER", callback_data="a"),
+            InlineKeyboardButton("BATALKAN PESANAN DAN MENU TOKO", callback_data="b"),
+        ]
+        rows = build_keyboard([buttons]).inline_keyboard
+        self.assertEqual([len(row) for row in rows], [1, 1])
+        self.assertEqual(rows[0][0].callback_data, "a")
+        self.assertEqual(rows[1][0].callback_data, "b")
+
+    def test_short_explicit_pairs_are_preserved(self):
+        buttons = [
+            InlineKeyboardButton("BACK", callback_data="a"),
+            InlineKeyboardButton("CANCEL", callback_data="b"),
+        ]
+        rows = build_keyboard([buttons]).inline_keyboard
+        self.assertEqual([len(row) for row in rows], [2])
 
     def test_single_column_and_adaptive_layouts(self):
         buttons = [InlineKeyboardButton("SHORT", callback_data="a"),

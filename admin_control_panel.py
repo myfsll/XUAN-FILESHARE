@@ -10,6 +10,7 @@ import secrets
 import time
 
 from telegram import InlineKeyboardMarkup
+from keyboard_layout import build_keyboard
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
@@ -60,7 +61,7 @@ def _btn(label, action):
     return InlineKeyboardButton(label, callback_data=PREFIX + action)
 
 def _kb(rows):
-    return InlineKeyboardMarkup([[ _btn(label, action) for label, action in row ] for row in rows])
+    return build_keyboard([[ _btn(label, action) for label, action in row ] for row in rows])
 
 def _main_keyboard():
     # The root panel exposes the six original modules plus SET TXT.
