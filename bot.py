@@ -231,13 +231,8 @@ async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     user_id = user.id if user else None
     first_name = getattr(user, "first_name", None) or "teman"
-    welcome_text = (
-        f"Halo, {html.escape(str(first_name), quote=True)} ! ✨\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "Enjoy ya !!! 💗"
-    )
+    import set_txt
+    welcome_text = set_txt.render_text("welcome", user=user, bot=context.bot)
     keyboard = sin_district._main_keyboard()
 
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new_message user_id=%s chat_id=%s", user_id, chat_id)
@@ -823,6 +818,8 @@ def main():
     sin_admin.register(app)
     import admin_control_panel
     admin_control_panel.register(app)
+    import set_txt
+    set_txt.register(app)
     import sin_banners
     sin_banners.register(app)
     import sin_district
