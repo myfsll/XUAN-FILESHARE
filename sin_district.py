@@ -570,6 +570,8 @@ async def refresh_order_payment(application, order_ref):
     payment = payment_store.get_payment_by_ref(order_ref)
     if not payment:
         return order
+    logger.info("[PAYMENT] Payment verification started order_ref=%s trx_id=%s",
+                order_ref, payment["trx_id"])
     response = await get_gateway().get_transaction(payment["trx_id"])
     latest = response.get("transaction") if isinstance(response, dict) else None
     if not isinstance(latest, dict):
@@ -587,6 +589,8 @@ async def refresh_order_payment(application, order_ref):
         raise KipayError("Status transaksi dari KiPay tidak dikenali.")
     changed = payment_store.update_payment_status(payment["trx_id"], latest)
     if status == "paid":
+        logger.info("[PAYMENT] Payment successfully confirmed order_ref=%s trx_id=%s changed=%s",
+                    order_ref, payment["trx_id"], changed)
         if order["status"] in {"cancelled", "expired"}:
             if changed:
                 await _notify_admins(
