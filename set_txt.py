@@ -60,14 +60,22 @@ def get_text(key):
 def set_text(key, value):
     if key not in DEFAULTS:
         raise KeyError(key)
+    validate_text(value)
     db.set_setting("txt_" + key, value)
 
 def reset_text(key):
+    if key not in DEFAULTS:
+        raise KeyError(key)
     set_text(key, DEFAULTS[key])
 
 def reset_all():
-    for key, value in DEFAULTS.items():
-        set_text(key, value)
+    # One SQLite transaction prevents a partially reset template collection.
+    with db.connection() as conn:
+        conn.executemany(
+            """INSERT INTO settings(key,value) VALUES(?,?)
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
+            [("txt_" + key, value) for key, value in DEFAULTS.items()],
+        )
 
 class _HTMLValidator(HTMLParser):
     ALLOWED = {"b","strong","i","em","u","s","del","code","pre","a","blockquote","tg-spoiler"}
