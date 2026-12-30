@@ -655,9 +655,9 @@ def mark_paid(order_ref):
     process_cashback = False
     with db.connection() as conn:
         row = conn.execute("SELECT * FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
-        if not row or row["status"] in {"completed", "cancelled", "expired"}:
+        if not row or row["status"] in {"cancelled", "expired"}:
             return False
-        if row["status"] in {"paid", "preparing", "delivering", "delivery_failed"}:
+        if row["status"] in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
             process_cashback = True
         else:
             changed = conn.execute(
@@ -717,8 +717,12 @@ async def refresh_order_payment(application, order_ref):
                     f"⚠️ Pembayaran terlambat untuk order {order_ref} yang berstatus {order['status']}. Perlu pemeriksaan manual."
                 )
         else:
-            if order["status"] != "completed":
-                mark_paid(order_ref)
+            mark_paid(order_ref)
+            try:
+                import cashback
+                await cashback.notify_order(application, order_ref)
+            except Exception:
+                logger.exception("Cashback notification retry failed after payment refresh for %s", order_ref)
             # Payment refresh is an independent success path from the webhook.
             # Publish here too; the publisher's order_ref claim makes this idempotent.
             try:
