@@ -125,10 +125,12 @@ async def publish_testimonial(application, order_ref):
         logger.warning("[TESTIMONIAL] Skipped: order is not in a successful state order_ref=%s status=%s",
                        order_ref, order.get("status"))
         return False
-    logger.info("[TESTIMONIAL] Triggered order_id=%s", order_ref)
+    logger.info("[TESTIMONIAL] TRIGGERED order_id=%s", order_ref)
+    logger.info("[TESTIMONIAL] PAYMENT_STATUS=PAID order_id=%s", order_ref)
     logger.info("[TESTIMONIAL] Preparing testimonial order_ref=%s", order_ref)
     channel_id = configured_channel_id()
     if not channel_id:
+        logger.error("[TESTIMONIAL] CHANNEL_ID_NOT_CONFIGURED order_id=%s", order_ref)
         with db.connection() as conn:
             inserted = conn.execute(
                 """INSERT OR IGNORE INTO district_testimonial_publications(
@@ -160,6 +162,7 @@ async def publish_testimonial(application, order_ref):
             )
         return False
 
+    logger.info("[TESTIMONIAL] CHANNEL_ID_CONFIGURED channel_id=%s", channel_id)
     logger.info("[TESTIMONIAL] Sending to channel_id=%s", channel_id)
     with db.connection() as conn:
         conn.execute(
@@ -172,6 +175,7 @@ async def publish_testimonial(application, order_ref):
             (str(order_ref),),
         ).fetchone()
         if not row or row["status"] == "PUBLISHED" or row["telegram_message_id"]:
+            logger.info("[TESTIMONIAL] DUPLICATE_SKIPPED order_id=%s", order_ref)
             return row is not None and row["status"] == "PUBLISHED"
         if row["status"] == "SENDING":
             return False
@@ -186,7 +190,7 @@ async def publish_testimonial(application, order_ref):
         if not claimed:
             return False
 
-    logger.info("[TESTIMONIAL] Sending message order_ref=%s channel_id=%s", order_ref, channel_id)
+    logger.info("[TESTIMONIAL] SENDING order_id=%s channel_id=%s", order_ref, channel_id)
     try:
         user = db.get_user(order["user_id"]) or {}
         message = build_testimonial(order, payment, user)
@@ -210,6 +214,7 @@ async def publish_testimonial(application, order_ref):
         # Telegram's successful Message response is the delivery evidence.
         # Validate both the returned destination and message ID before marking
         # the separate testimonial-delivery record as PUBLISHED.
+        logger.info("[TESTIMONIAL] TELEGRAM_API_SUCCESS order_id=%s", order_ref)
         sent_chat_id = getattr(getattr(sent, "chat", None), "id", None)
         sent_message_id = getattr(sent, "message_id", None)
         if not sent_message_id or sent_chat_id is None:
@@ -228,8 +233,8 @@ async def publish_testimonial(application, order_ref):
                    WHERE order_ref=? AND status='SENDING'""",
                 (str(exc)[:1000], str(order_ref)),
             )
-        logger.exception("[TESTIMONIAL] Delivery failed order_id=%s (result UNKNOWN; do not retry blindly)",
-                         order_ref)
+        logger.exception("[TESTIMONIAL] DELIVERY_FAILED error=%s order_id=%s (result UNKNOWN; do not retry blindly)",
+                         str(exc), order_ref)
         await _notify_admins(
             application,
             f"⚠️ Status publikasi testimoni {order_ref} tidak pasti karena gangguan jaringan. Periksa channel terlebih dahulu; jangan retry sebelum memastikan pesan belum terkirim.",
@@ -243,11 +248,11 @@ async def publish_testimonial(application, order_ref):
                    WHERE order_ref=? AND status='SENDING'""",
                 (str(exc)[:1000], str(order_ref)),
             )
-        logger.exception("[TESTIMONIAL] Delivery failed order_id=%s", order_ref)
+        logger.exception("[TESTIMONIAL] DELIVERY_FAILED error=%s order_id=%s", str(exc), order_ref)
         await _notify_admins(application, f"⚠️ Testimoni SIN DISTRICT gagal dipublikasikan untuk order {order_ref}. Gunakan /retrytestimoni {order_ref}.")
         return False
 
-    logger.info("[TESTIMONIAL] Delivered order_id=%s message_id=%s",
+    logger.info("[TESTIMONIAL] DELIVERED order_id=%s message_id=%s",
                 order_ref, sent_message_id)
     with db.connection() as conn:
         conn.execute(
