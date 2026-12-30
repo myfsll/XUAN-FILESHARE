@@ -272,9 +272,27 @@ async def callback(update, context):
         lines = [f"<b>{LABELS[k]}</b>\n<pre>{html.escape(get_text(k)[:250])}</pre>" for k in DEFAULTS]
         await q.edit_message_text("\n\n".join(lines)[:3900], parse_mode=ParseMode.HTML, reply_markup=_kb([[("BACK","menu")]]))
     elif action == "reset":
-        reset_all()
+        await q.edit_message_text(
+            "<b>RESET TEXT</b>\nPilih konfigurasi yang ingin dikembalikan ke default.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_kb([
+                [("RESET ALL TEXT", "reset:all")],
+                [("RESET WELCOME", "reset:welcome"), ("RESET LIST VIP", "reset:listvip")],
+                [("CANCEL", "menu")],
+            ]),
+        )
+    elif action.startswith("reset:"):
+        target = action.split(":", 1)[1]
+        if target == "all":
+            reset_all()
+            message = "✅ Seluruh teks berhasil di-reset ke default."
+        elif target in {"welcome", "listvip"}:
+            reset_text(target)
+            message = f"✅ {LABELS[target]} berhasil di-reset ke default."
+        else:
+            message = "Pilihan reset tidak valid."
         context.user_data.pop(SESSION_KEY, None)
-        await q.edit_message_text("✅ Seluruh teks berhasil di-reset ke default.", reply_markup=_menu())
+        await q.edit_message_text(message, reply_markup=_menu())
     else:
         await q.edit_message_text("Aksi tidak dikenal.", reply_markup=_menu())
 
