@@ -419,7 +419,10 @@ class DistrictStartupMenuTests(unittest.IsolatedAsyncioTestCase):
              patch.object(sin_banners, "send_page", new=AsyncMock(return_value=rendered)) as send:
             await sin_district.show_shop_menu(update, context)
         message_text = send.await_args.args[3]
-        self.assertIn("Halo, Ayu ! ✨", message_text)
+        self.assertIn("Halo, Ayu! ✨", message_text)
+         self.assertIn("USER ID     : 12345", message_text)
+         self.assertIn("STATUS      : 0 VIP", message_text)
+         self.assertIn("SALDO       : Rp0", message_text)
         self.assertIn("━━━━━━━━━━━━━━━━━━━━\nᅠSilahkan", message_text)
         self.assertNotIn("/n", message_text)
         self.assertNotIn("\\n", message_text)
