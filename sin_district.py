@@ -792,6 +792,17 @@ def _message_not_modified(exc):
     return isinstance(exc, BadRequest) and "message is not modified" in str(exc).lower()
 
 
+async def _safe_edit_message_text(edit_method, *args, **kwargs):
+    try:
+        return await edit_method(*args, **kwargs)
+    except BadRequest as exc:
+        if _message_not_modified(exc):
+            logger.info("[CALLBACK] Message not modified, safely ignored")
+            return None
+        logger.exception("[CALLBACK] Telegram rejected message edit: %s", exc)
+        raise
+
+
 async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTML):
     message = query.message
     try:
@@ -864,7 +875,7 @@ async def _show_shop_menu_locked(update, context, edit=False):
                     caption=text, reply_markup=markup, parse_mode=ParseMode.HTML,
                 )
             else:
-                rendered = await context.bot.edit_message_text(
+                rendered = await _safe_edit_message_text(context.bot.edit_message_text,
                     chat_id=chat_id, message_id=previous["message_id"],
                     text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
                 )
@@ -902,6 +913,11 @@ async def _show_shop_menu_locked(update, context, edit=False):
                 "Stored SIN DISTRICT menu is unusable; sending replacement "
                 "user_id=%s chat_id=%s message_id=%s error=%s",
                 user_id, chat_id, previous.get("message_id"), exc,
+            )
+        except TelegramError as exc:
+            logger.warning(
+                "MAIN_MENU_SEND_FAILED mode=edit user_id=%s chat_id=%s message_id=%s exception=%s error=%s; sending replacement",
+                user_id, chat_id, previous.get("message_id"), type(exc).__name__, str(exc),
             )
 
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new user_id=%s chat_id=%s", user_id, chat_id)
@@ -1249,7 +1265,7 @@ async def _checkout(query, context, mode="bulk"):
         )
         set_order_messages(order["order_ref"], query.message.chat_id,
                            qris_message_id=qris_message.message_id)
-        instruction = await query.edit_message_text(
+        instruction = await _safe_edit_message_text(query.edit_message_text,
             f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
             parse_mode=ParseMode.HTML,
         )
