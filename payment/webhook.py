@@ -66,6 +66,9 @@ def _status_payload(response):
 
 
 async def webhook_handler(request):
+    logger.info("[KIPAY] WEBHOOK_RECEIVED method=%s path=%s", request.method, request.path)
+    if request.method != "POST":
+        raise web.HTTPMethodNotAllowed(request.method, ["POST"])
     if request.content_type.lower() != "application/json":
         raise web.HTTPUnsupportedMediaType(text="webhook must use application/json")
     secret = os.getenv("KIPAY_WEBHOOK_SECRET", "").strip()
@@ -80,6 +83,7 @@ async def webhook_handler(request):
         raise web.HTTPBadRequest(text="invalid JSON")
     if not isinstance(payload, dict):
         raise web.HTTPBadRequest(text="invalid webhook payload")
+    logger.info("[KIPAY] PAYLOAD_PARSED")
     event = payload.get("event")
     if request.headers.get("X-Webhook-Event") != event:
         raise web.HTTPBadRequest(text="event header mismatch")
@@ -99,6 +103,7 @@ async def webhook_handler(request):
         logger.warning("KiPay webhook references unknown transaction %s", trx_id)
         return web.json_response({"ok": True, "ignored": True})
 
+    logger.info("[KIPAY] ORDER_ID_MATCHED order_id=%s", local_order["order_ref"])
     logger.info("[PAYMENT] Payment verification started trx_id=%s order_ref=%s", trx_id, local_order["order_ref"])
     try:
         latest = _status_payload(await get_gateway().get_transaction(trx_id))
@@ -116,6 +121,7 @@ async def webhook_handler(request):
         raise web.HTTPConflict(text="transaction order reference mismatch")
 
     verified_status = str(latest.get("status") or "").lower()
+    logger.info("[KIPAY] PAYMENT_VERIFIED order_id=%s status=%s", local_order["order_ref"], verified_status)
     if event == "transaction.paid" and verified_status != "paid":
         return web.json_response({"ok": True, "pending_verification": True})
     if event == "transaction.expired" and verified_status not in {"expired", "paid"}:
@@ -124,6 +130,7 @@ async def webhook_handler(request):
     latest["event"] = event
     changed = store.update_payment_status(trx_id, latest, delivery_id=delivery_id)
     if verified_status == "paid":
+        logger.info("[KIPAY] PAYMENT_STATUS_SAVED=PAID order_id=%s", local_order["order_ref"])
         logger.info("[PAYMENT] Payment successfully confirmed trx_id=%s order_ref=%s changed=%s",
                     trx_id, local_order["order_ref"], changed)
     if verified_status in {"paid", "expired"}:
@@ -142,6 +149,7 @@ async def webhook_handler(request):
                     # order note, before local PAID transition or product fulfilment.
                     if district_order["status"] != "completed":
                         sin_district.mark_paid(local_order["order_ref"])
+                    logger.info("[KIPAY] TESTIMONIAL_TRIGGER_REQUESTED order_id=%s", local_order["order_ref"])
                     try:
                         from payment.testimonials import publish_testimonial
                         await publish_testimonial(_application, local_order["order_ref"])
