@@ -247,11 +247,11 @@ async def callback(update, context):
     if not _admin(update) or not _private(update) or not q.message or q.message.chat_id != q.from_user.id:
         await q.answer("Admin private chat only.", show_alert=True)
         return
-    await q.answer()
     action = q.data[len(PREFIX):]
     if action.startswith(("view:", "edit:")) and context.user_data.get("product_admin_session"):
         await q.answer("Selesaikan atau batalkan edit produk terlebih dahulu.", show_alert=True)
         return
+    await q.answer()
     if action == "menu":
         await q.edit_message_text("<b>📝 SET TXT MANAGEMENT</b>\nPilih template:", reply_markup=_menu(), parse_mode=ParseMode.HTML)
     elif action == "panel":
