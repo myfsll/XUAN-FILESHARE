@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from telegram import InlineKeyboardMarkup
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import CommandHandler, CallbackQueryHandler
 
 import sin_fileshare_db as db
@@ -570,6 +570,8 @@ async def refresh_order_payment(application, order_ref):
     payment = payment_store.get_payment_by_ref(order_ref)
     if not payment:
         return order
+    logger.info("[PAYMENT] Payment verification started order_ref=%s trx_id=%s",
+                order_ref, payment["trx_id"])
     response = await get_gateway().get_transaction(payment["trx_id"])
     latest = response.get("transaction") if isinstance(response, dict) else None
     if not isinstance(latest, dict):
@@ -587,15 +589,26 @@ async def refresh_order_payment(application, order_ref):
         raise KipayError("Status transaksi dari KiPay tidak dikenali.")
     changed = payment_store.update_payment_status(payment["trx_id"], latest)
     if status == "paid":
+        logger.info("[PAYMENT] Payment successfully confirmed order_ref=%s trx_id=%s changed=%s",
+                    order_ref, payment["trx_id"], changed)
         if order["status"] in {"cancelled", "expired"}:
             if changed:
                 await _notify_admins(
                     application,
                     f"⚠️ Pembayaran terlambat untuk order {order_ref} yang berstatus {order['status']}. Perlu pemeriksaan manual."
                 )
-        elif order["status"] != "completed":
-            mark_paid(order_ref)
-            await deliver_paid_order(application, order_ref)
+        else:
+            if order["status"] != "completed":
+                mark_paid(order_ref)
+            # Payment refresh is an independent success path from the webhook.
+            # Publish here too; the publisher's order_ref claim makes this idempotent.
+            try:
+                from payment import testimonials
+                await testimonials.publish_testimonial(application, order_ref)
+            except Exception:
+                logger.exception("Testimonial publication failed after payment refresh for %s", order_ref)
+            if order["status"] != "completed":
+                await deliver_paid_order(application, order_ref)
     elif status == "expired" and changed:
         mark_expired(order_ref)
     return get_order(order_ref)
@@ -779,6 +792,29 @@ def _bulk_keyboard(products, selected):
     ])
     return build_single_column_keyboard(buttons)
 
+def _message_not_modified(exc):
+    return isinstance(exc, BadRequest) and "message is not modified" in str(exc).lower()
+
+
+async def _safe_edit_message_text(edit_method, *args, **kwargs):
+    try:
+        return await edit_method(*args, **kwargs)
+    except BadRequest as exc:
+        if _message_not_modified(exc):
+            logger.info("[CALLBACK] Message not modified, safely ignored")
+            owner = getattr(edit_method, "__self__", None)
+            original_message = getattr(owner, "message", None)
+            if original_message is not None:
+                return original_message
+            return SimpleNamespace(
+                message_id=kwargs.get("message_id"),
+                chat_id=kwargs.get("chat_id"),
+                photo=None,
+            )
+        logger.exception("[CALLBACK] Telegram rejected message edit: %s", exc)
+        raise
+
+
 async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTML):
     message = query.message
     try:
@@ -792,8 +828,9 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
             )
         raise TelegramError("Target menu message has neither text nor caption")
     except TelegramError as exc:
-        if "message is not modified" in str(exc).lower():
-            logger.debug("SIN DISTRICT menu is already up to date (message_id=%s)", message.message_id)
+        if _message_not_modified(exc):
+            logger.info("[CALLBACK] Message not modified, safely ignored chat_id=%s message_id=%s",
+                        message.chat_id, message.message_id)
             return message
         logger.exception(
             "SIN DISTRICT menu edit failed; sending replacement chat_id=%s message_id=%s error=%s",
@@ -810,7 +847,6 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
                 message.chat_id, exc,
             )
             raise
-
 
 async def _show_shop_menu_locked(update, context, edit=False):
     """Render the main menu and recover safely from stale Telegram message IDs."""
@@ -844,7 +880,7 @@ async def _show_shop_menu_locked(update, context, edit=False):
                     caption=text, reply_markup=markup, parse_mode=ParseMode.HTML,
                 )
             else:
-                rendered = await context.bot.edit_message_text(
+                rendered = await _safe_edit_message_text(context.bot.edit_message_text,
                     chat_id=chat_id, message_id=previous["message_id"],
                     text=text, reply_markup=markup, parse_mode=ParseMode.HTML,
                 )
@@ -858,8 +894,10 @@ async def _show_shop_menu_locked(update, context, edit=False):
             logger.info("MAIN_MENU_SEND_SUCCESS mode=edit user_id=%s chat_id=%s message_id=%s", user_id, chat_id, message_id)
             logger.info("MAIN_MENU_MESSAGE_ID_SAVED user_id=%s chat_id=%s message_id=%s", user_id, chat_id, message_id)
             return rendered
-        except TelegramError as exc:
-            if "message is not modified" in str(exc).lower():
+        except BadRequest as exc:
+            if _message_not_modified(exc):
+                logger.info("[CALLBACK] Message not modified, safely ignored user_id=%s chat_id=%s message_id=%s",
+                            user_id, chat_id, previous["message_id"])
                 logger.info("MAIN_MENU_SEND_SUCCESS mode=unchanged user_id=%s chat_id=%s message_id=%s", user_id, chat_id, previous["message_id"])
                 logger.info("SIN DISTRICT menu already current user_id=%s chat_id=%s message_id=%s",
                             user_id, chat_id, previous["message_id"])
@@ -880,6 +918,11 @@ async def _show_shop_menu_locked(update, context, edit=False):
                 "Stored SIN DISTRICT menu is unusable; sending replacement "
                 "user_id=%s chat_id=%s message_id=%s error=%s",
                 user_id, chat_id, previous.get("message_id"), exc,
+            )
+        except TelegramError as exc:
+            logger.warning(
+                "MAIN_MENU_SEND_FAILED mode=edit user_id=%s chat_id=%s message_id=%s exception=%s error=%s; sending replacement",
+                user_id, chat_id, previous.get("message_id"), type(exc).__name__, str(exc),
             )
 
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new user_id=%s chat_id=%s", user_id, chat_id)
@@ -1052,6 +1095,8 @@ async def _checkout_listvip(query, context, product_id, session_token):
             user_id, {str(product_id): 1}, idempotency_key=key,
             expected_prices={str(product_id): int(session["quoted_price"])},
         )
+        if not order.get("reused"):
+            logger.info("[ORDER] Order created: %s user_id=%s", order["order_ref"], user_id)
         if order.get("reused"):
             existing = get_order(order["order_ref"], user_id)
             payment = payment_store.get_payment_by_ref(order["order_ref"])
@@ -1134,7 +1179,7 @@ async def _checkout_listvip(query, context, product_id, session_token):
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
             except TelegramError:
                 logger.warning("Could not remove QRIS after concurrent cancellation for %s", order["order_ref"], exc_info=True)
-            await context.bot.edit_message_text(
+            await _safe_edit_message_text(context.bot.edit_message_text,
                 chat_id=query.message.chat_id, message_id=instruction.message_id,
                 text="Permintaan pembatalan sedang diproses.\n\nSIN DISTRICT — DIGITAL STORE",
                 reply_markup=_main_keyboard(),
@@ -1176,6 +1221,7 @@ async def _checkout(query, context, mode="bulk"):
     try:
         # create_order re-reads current prices, active state and stock in one DB transaction.
         order = create_order(user_id, cart, voucher)
+        logger.info("[ORDER] Order created: %s user_id=%s", order["order_ref"], user_id)
         gateway = get_gateway()
         payment_mode = os.getenv("KIPAY_MODE", "").strip().lower()
         if payment_mode not in {"sandbox", "production"}:
@@ -1227,7 +1273,7 @@ async def _checkout(query, context, mode="bulk"):
         )
         set_order_messages(order["order_ref"], query.message.chat_id,
                            qris_message_id=qris_message.message_id)
-        instruction = await query.edit_message_text(
+        instruction = await _safe_edit_message_text(query.edit_message_text,
             f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
             parse_mode=ParseMode.HTML,
         )
@@ -1238,7 +1284,7 @@ async def _checkout(query, context, mode="bulk"):
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
             except TelegramError:
                 logger.warning("Could not remove QRIS after concurrent cancellation for %s", order["order_ref"], exc_info=True)
-            await context.bot.edit_message_text(
+            await _safe_edit_message_text(context.bot.edit_message_text,
                 chat_id=query.message.chat_id, message_id=instruction.message_id,
                 text="Permintaan pembatalan sedang diproses.\n\nSIN DISTRICT — DIGITAL STORE",
                 reply_markup=_main_keyboard(),
@@ -1349,7 +1395,8 @@ async def callback(update, context):
             ])
             if (q.message.photo and order.get("qris_message_id") == q.message.message_id
                     and order.get("payment_message_id")):
-                await context.bot.edit_message_text(
+                await _safe_edit_message_text(
+                    context.bot.edit_message_text,
                     chat_id=order["qris_chat_id"],
                     message_id=order["payment_message_id"],
                     text=format_order(order),
@@ -1382,6 +1429,11 @@ async def callback(update, context):
                     gateway_status = "unknown"
             if gateway_status == "paid":
                 mark_paid(order_ref)
+                try:
+                    from payment import testimonials
+                    await testimonials.publish_testimonial(context.application, order_ref)
+                except Exception:
+                    logger.exception("Testimonial publication failed in paid cancellation check for %s", order_ref)
                 await deliver_paid_order(context.application, order_ref)
                 result_text = "Pembayaran sudah berhasil. Pesanan tetap diproses dan tidak dibatalkan."
             elif gateway_status == "expired":
@@ -1425,6 +1477,11 @@ async def callback(update, context):
             latest_order = get_order(order_ref, q.from_user.id)
             if latest_order and latest_order["status"] in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
                 result_text = "Pembayaran berhasil terdeteksi. Pesanan tetap diproses dan tidak dibatalkan."
+                try:
+                    from payment import testimonials
+                    await testimonials.publish_testimonial(context.application, order_ref)
+                except Exception:
+                    logger.exception("Testimonial publication failed after paid cancellation race for %s", order_ref)
                 if latest_order["status"] in {"paid", "preparing", "delivery_failed"}:
                     mark_paid(order_ref)
                     await deliver_paid_order(context.application, order_ref)
