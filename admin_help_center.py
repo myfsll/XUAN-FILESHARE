@@ -85,9 +85,9 @@ CATEGORIES = {
         "cashbacksettings": ("/cashbacksettings", "Melihat seluruh pengaturan cashback."),
         "cashbackon": ("/cashbackon", "Mengaktifkan program cashback."),
         "cashbackoff": ("/cashbackoff", "Menonaktifkan program cashback."),
-        "setcashback": ("/setcashback <PERSEN>", "Mengatur persentase cashback."),
-        "addcashback": ("/addcashback <USER_ID> <NOMINAL> <ALASAN>", "Menambahkan saldo cashback manual beserta audit."),
-        "deductcashback": ("/deductcashback <USER_ID> <NOMINAL> <ALASAN>", "Mengurangi saldo cashback manual beserta audit."),
+        "setcashback": ("/setcashback <PERSEN> | /setcashback fixed <NOMINAL>", "Mengatur persentase cashback."),
+        "addcashback": ("/addcashback <USER_ID> <NOMINAL> [ALASAN]", "Menambahkan saldo cashback manual beserta audit."),
+        "deductcashback": ("/deductcashback <USER_ID> <NOMINAL> [ALASAN]", "Mengurangi saldo cashback manual beserta audit."),
         "cashbackuser": ("/cashbackuser <USER_ID>", "Melihat saldo cashback pengguna."),
         "cashbackstats": ("/cashbackstats", "Melihat statistik cashback."),
         "cashbackhistory": ("/cashbackhistory", "Melihat riwayat cashback."),
@@ -247,7 +247,7 @@ async def admin_help(update, context):
     if not _available_categories(context.application):
         await update.effective_message.reply_text("Help Center belum memiliki command admin yang terdaftar.")
         return
-    text = "<b>🛠️ SIN HUB — CENTRAL ADMIN PANEL</b>\n\nPilih kategori untuk melihat daftar perintah dan panduan penggunaannya."
+    text = "<b>🛠️ SIN DISTRICT — ADMIN HELP CENTER</b>\n\nPilih kategori untuk melihat daftar perintah dan panduan penggunaannya."
     await update.effective_message.reply_text(
         text, reply_markup=_home_keyboard(context.application), parse_mode=ParseMode.HTML
     )
