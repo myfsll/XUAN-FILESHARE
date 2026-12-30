@@ -147,8 +147,12 @@ async def webhook_handler(request):
                 else:
                     # Payment is gateway-verified, with matching trx_id, amount and
                     # order note, before local PAID transition or product fulfilment.
-                    if district_order["status"] != "completed":
-                        sin_district.mark_paid(local_order["order_ref"])
+                    sin_district.mark_paid(local_order["order_ref"])
+                    try:
+                        import cashback
+                        await cashback.notify_order(_application, local_order["order_ref"])
+                    except Exception:
+                        logger.exception("Cashback notification failed for %s", local_order["order_ref"])
                     logger.info("[KIPAY] TESTIMONIAL_TRIGGER_REQUESTED order_id=%s", local_order["order_ref"])
                     try:
                         from payment.testimonials import publish_testimonial
