@@ -354,7 +354,7 @@ class ProductManagementTelegramWorkflowTests(unittest.IsolatedAsyncioTestCase):
             await products.productid_command(detail_update, detail_context)
         detail = detail_message.reply_text.await_args.args[0]
         self.assertIn("VIP WORKFLOW", detail)
-        self.assertIn("Original description", detail)
+        self.assertIn("Original description", " ".join(detail.split()))
         self.assertIn("ACTIVE", detail)
 
 

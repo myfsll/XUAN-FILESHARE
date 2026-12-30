@@ -16,6 +16,7 @@ from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, f
 
 import sin_district as district
 import sin_fileshare_db as db
+from telegram_tables import build_table
 
 logger = logging.getLogger("sin-product-admin")
 PREFIX = "product_admin:"
@@ -160,16 +161,14 @@ def _detail_text(product):
     import sin_banners
     banner = "Available" if sin_banners.get_banner("product", product["product_id"]) else "Not Available"
     description = (product.get("description") or "").strip()
-    return (
-        "<b>PRODUCT DETAIL</b>\n\n"
-        f"Product ID: <code>{product['product_id']}</code>\n"
-        f"Product Name: <b>{html.escape(product['name'])}</b>\n"
-        f"Price: <b>Rp{int(product['price']):,}</b>\n"
-        f"Status: <b>{'ACTIVE' if product['active'] else 'INACTIVE'}</b>\n"
-        f"Banner: <b>{banner}</b>\n"
-        f"Description: {html.escape(description) if description else '-'}\n"
-        f"Stock: {'Unlimited' if product['stock'] == -1 else product['stock']}"
-    )
+    table = build_table(["INFORMASI", "DETAIL"], [
+        ("Product ID", product["product_id"]), ("Product Name", product["name"]),
+        ("Price", f"Rp{int(product['price']):,}"),
+        ("Status", "ACTIVE" if product["active"] else "INACTIVE"),
+        ("Banner", banner), ("Description", description or "-"),
+        ("Stock", "Unlimited" if product["stock"] == -1 else product["stock"]),
+    ])
+    return "<b>PRODUCT DETAIL</b>\n" + table
 
 
 def _detail_keyboard(product_id, token, page=0):
@@ -214,14 +213,10 @@ def _product_page(page):
 async def _show_list(message, context, page=0, edit=False):
     from keyboard_layout import build_adaptive_keyboard, build_single_column_keyboard
     rows, total = _product_page(page)
-    lines = ["<b>PRODUCT DATABASE</b>", "", "ID | PRODUCT | PRICE | STATUS"]
-    lines.extend(
-        f"<code>{row['product_id']}</code> | {html.escape(row['name'][:32])} | "
-        f"Rp{int(row['price']):,} | {'ACTIVE' if row['active'] else 'INACTIVE'}"
-        for row in rows
-    )
-    if not rows:
-        lines.append("Belum ada produk.")
+    table = build_table(["ID", "PRODUCT", "PRICE", "STATUS"], [
+        (row["product_id"], row["name"], f"Rp{int(row['price']):,}",
+         "ACTIVE" if row["active"] else "INACTIVE") for row in rows
+    ])
     token = _session(context, action="list")
     buttons = [
         _button(f"#{row['product_id']} — {row['name'][:24]}", f"view:{row['product_id']}:{token}:{page}")
@@ -235,7 +230,7 @@ async def _show_list(message, context, page=0, edit=False):
     if navigation:
         buttons.extend(navigation)
     markup = build_single_column_keyboard(buttons)
-    text = "\n".join(lines) + f"\n\nHalaman {page + 1} • Total {total}"
+    text = "<b>PRODUCT DATABASE</b>\n" + table + f"\nHalaman {page + 1} • Total {total}"
     if edit:
         await message.edit_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
     else:

@@ -14,6 +14,7 @@ from telegram.error import TelegramError, RetryAfter
 from telegram.ext import CommandHandler, CallbackQueryHandler
 
 import sin_fileshare_db as db
+from telegram_tables import build_table
 
 STARTED_AT = time.monotonic()
 
@@ -45,8 +46,13 @@ async def users(update, context):
     rows = db.list_users(15, (page - 1) * 15)
     if not rows:
         await update.effective_message.reply_text("Belum ada pengguna pada halaman ini."); return
-    lines = [f"{r['user_id']} | @{r['username'] or '-'} | {r['first_name'] or '-'} | {'BAN' if r['is_banned'] else 'OK'}" for r in rows]
-    await update.effective_message.reply_text("USERS — halaman %s\n%s\n\nGunakan /users <halaman>." % (page, "\n".join(lines)))
+    table = build_table(["USER ID", "USERNAME", "NAMA", "STATUS"], [
+        (r["user_id"], "@" + (r["username"] or "-"), r["first_name"] or "-",
+         "BAN" if r["is_banned"] else "OK") for r in rows
+    ])
+    await update.effective_message.reply_text(
+        f"USERS — halaman {page}\\n" + table + "\\nGunakan /users <halaman>.",
+        parse_mode=ParseMode.HTML)
 
 
 async def userinfo(update, context):
@@ -56,9 +62,13 @@ async def userinfo(update, context):
     r = db.get_user(context.args[0])
     if not r:
         await update.effective_message.reply_text("Pengguna tidak ditemukan."); return
-    await update.effective_message.reply_text(
-        f"USER INFO\nID: {r['user_id']}\nUsername: @{r['username'] or '-'}\nNama: {r['first_name'] or '-'}\nPertama: {r['first_seen']}\nTerakhir: {r['last_seen']}\nStatus: {'BANNED' if r['is_banned'] else 'ACTIVE'}"
-    )
+    table = build_table(["INFORMASI", "DETAIL"], [
+        ("User ID", r["user_id"]), ("Username", "@" + (r["username"] or "-")),
+        ("Nama", r["first_name"] or "-"), ("Pertama", r["first_seen"]),
+        ("Terakhir", r["last_seen"]),
+        ("Status", "BANNED" if r["is_banned"] else "ACTIVE"),
+    ])
+    await update.effective_message.reply_text("USER INFO\n" + table, parse_mode=ParseMode.HTML)
 
 
 async def ban(update, context):
@@ -92,7 +102,11 @@ async def banned(update, context):
 async def userstats(update, context):
     if await _deny(update): return
     s = db.user_counts()
-    await update.effective_message.reply_text(f"Total: {s['total'] or 0}\nAktif 30 hari: {s['active'] or 0}\nBanned: {s['banned'] or 0}")
+    table = build_table(["METRIK", "JUMLAH"], [
+        ("Total", s["total"] or 0), ("Aktif 30 hari", s["active"] or 0),
+        ("Banned", s["banned"] or 0),
+    ])
+    await update.effective_message.reply_text(table, parse_mode=ParseMode.HTML)
 
 
 async def files(update, context):

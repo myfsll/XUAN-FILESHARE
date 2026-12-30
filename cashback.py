@@ -6,6 +6,7 @@ from keyboard_layout import build_keyboard
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.ext import CommandHandler, CallbackQueryHandler, MessageHandler, filters
 import sin_fileshare_db as db
+from telegram_tables import build_table
 
 log=logging.getLogger("xuan-cashback")
 PREFIX="xcash:"
@@ -170,13 +171,18 @@ async def cashback_info(update,context):
     await update.effective_message.reply_text(f"👛 <b>XUAN CASHBACK WALLET</b>\nStatus: {'AKTIF' if setting('enabled')=='ON' else 'NONAKTIF'}\nJenis: {kind}\nNilai: {value}\nMinimal pembelian: {_money(setting('minimum_purchase'))}\nMaksimal cashback: {_money(setting('maximum_per_order')) if int(setting('maximum_per_order')) else 'Tidak dibatasi'}\n\nCashback adalah saldo virtual non-tunai untuk potongan pembelian VIP di dalam bot. Tidak dapat dicairkan atau ditransfer.",parse_mode="HTML")
 async def cashback_history_user(update,context):
     rows=admin_history() if _admin(update) else history(update.effective_user.id)
-    lines=["📜 <b>RIWAYAT CASHBACK</b>"]
-    for x in rows:lines.append(f"#{x['transaction_id']} • user <code>{x['user_id']}</code> • {html.escape(x['kind'])} • {_money(x['amount'])} • saldo {_money(x['balance_after'])}\n<code>{html.escape(x['created_at'])}</code>")
-    await update.effective_message.reply_text("\n\n".join(lines) if len(lines)>1 else "Belum ada riwayat cashback.",parse_mode="HTML")
+    table=build_table(["ID","USER","JENIS","NOMINAL","SALDO"],[
+        (x["transaction_id"],x["user_id"],x["kind"],_money(x["amount"]),_money(x["balance_after"]))
+        for x in rows])
+    await update.effective_message.reply_text(
+        "📜 <b>RIWAYAT CASHBACK</b>\n"+table if rows else "Belum ada riwayat cashback.",
+        parse_mode="HTML")
+
 async def settings_cmd(update,context):
     if not _admin(update):return
-    text="\n".join(f"{k}: {setting(k)}" for k in DEFAULTS)
-    await update.effective_message.reply_text("<b>👛 CASHBACK SETTINGS</b>\n"+text,parse_mode="HTML")
+    table=build_table(["PENGATURAN","NILAI"],[(k,setting(k)) for k in DEFAULTS])
+    await update.effective_message.reply_text("<b>👛 CASHBACK SETTINGS</b>\n"+table,parse_mode="HTML")
+
 async def enable_cmd(update,context):
     if _admin(update):configure("enabled","ON");await update.effective_message.reply_text("Cashback berhasil diaktifkan.")
 async def disable_cmd(update,context):

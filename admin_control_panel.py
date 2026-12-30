@@ -15,6 +15,7 @@ from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.ext import CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
 import sin_fileshare_db as db
+from telegram_tables import build_table
 
 log = logging.getLogger("sin-admin-panel")
 PREFIX = "xap:"
@@ -169,18 +170,16 @@ async def _render(query, context, action):
         return
     if action == "user_list":
         rows = db.list_users(20, 0)
-        lines = ["<b>USER MANAGEMENT</b>"]
         buttons = [[("🔎 SEARCH USER BY ID", "user_search")]]
+        table = build_table(["USER ID", "USERNAME", "STATUS"], [
+            (user["user_id"], "@" + (user["username"] or "-"),
+             "BANNED" if user["is_banned"] else "ACTIVE") for user in rows
+        ])
         for user in rows:
-            lines.append(
-                f"<code>{user['user_id']}</code> | @{html.escape(user['username'] or '-')} | "
-                f"{'BANNED' if user['is_banned'] else 'ACTIVE'}"
-            )
             buttons.append([(f"VIEW {user['user_id']}", f"user_view:{user['user_id']}")])
-        if not rows:
-            lines.append("Belum ada pengguna.")
         buttons.append([("BACK", "users")])
-        await query.edit_message_text("\n".join(lines), reply_markup=_kb(buttons), parse_mode="HTML")
+        await query.edit_message_text("<b>USER MANAGEMENT</b>\\n" + table,
+                                      reply_markup=_kb(buttons), parse_mode="HTML")
         return
     if action == "user_search":
         context.user_data["xap_user_search"] = True
@@ -188,10 +187,13 @@ async def _render(query, context, action):
         return
     if action == "user_stats":
         stats = db.user_counts()
-        await query.edit_message_text(
-            f"<b>USER STATISTICS</b>\nTotal: {stats['total'] or 0}\n"
-            f"Aktif 30 hari: {stats['active'] or 0}\nBanned: {stats['banned'] or 0}",
-            reply_markup=_back(), parse_mode="HTML")
+        table = build_table(["METRIK", "JUMLAH"], [
+            ("Total pengguna", stats["total"] or 0),
+            ("Aktif 30 hari", stats["active"] or 0),
+            ("Banned", stats["banned"] or 0),
+        ])
+        await query.edit_message_text("<b>USER STATISTICS</b>\\n" + table,
+                                      reply_markup=_back(), parse_mode="HTML")
         return
     if action.startswith("user_view:"):
         uid = int(action.split(":", 1)[1])
@@ -201,11 +203,12 @@ async def _render(query, context, action):
             return
         verb = "unban" if user["is_banned"] else "ban"
         label = "UNBLOCK USER" if verb == "unban" else "BLOCK USER"
-        await query.edit_message_text(
-            f"<b>USER PROFILE</b>\nID: <code>{uid}</code>\n"
-            f"Username: @{html.escape(user.get('username') or '-')}\n"
-            f"Nama: {html.escape(user.get('first_name') or '-')}\n"
-            f"Status: <b>{'BANNED' if user['is_banned'] else 'ACTIVE'}</b>",
+        table = build_table(["INFORMASI", "DETAIL"], [
+            ("User ID", uid), ("Username", "@" + (user.get("username") or "-")),
+            ("Nama", user.get("first_name") or "-"),
+            ("Status", "BANNED" if user["is_banned"] else "ACTIVE"),
+        ])
+        await query.edit_message_text("<b>USER PROFILE</b>\\n" + table,
             reply_markup=_kb([[(label, f"user_confirm:{verb}:{uid}")],
                               [("BACK", "user_list")]]), parse_mode="HTML")
         return
@@ -241,8 +244,10 @@ async def _render(query, context, action):
     if action == "payment_list":
         from payment import store
         rows = store.list_recent_payments(15)
-        body = "\n".join(f"{html.escape(r['trx_id'])} | {html.escape(r['status'])} | Rp{int(r['amount']):,}" for r in rows) or "Belum ada transaksi."
-        await query.edit_message_text("<b>PAYMENT HISTORY (READ ONLY)</b>\n"+body+"\n\nStatus PAID hanya boleh berasal dari verifikasi gateway/webhook.", reply_markup=_back(), parse_mode="HTML")
+        table = build_table(["TRANSAKSI", "STATUS", "NOMINAL"], [
+            (r["trx_id"], r["status"], f"Rp{int(r['amount']):,}") for r in rows
+        ])
+        await query.edit_message_text("<b>PAYMENT HISTORY (READ ONLY)</b>\n"+table+"\nStatus PAID hanya boleh berasal dari verifikasi gateway/webhook.", reply_markup=_back(), parse_mode="HTML")
         return
     if action == "backup":
         info = db.database_stats()
@@ -286,18 +291,19 @@ async def _render(query, context, action):
         if not rows:
             await query.edit_message_text("Belum ada order.", reply_markup=_back())
             return
-        lines = ["<b>RECENT ORDERS — READ ONLY</b>"]
         buttons = []
+        table = build_table(["ORDER ID", "STATUS", "TOTAL"], [
+            (str(order.get("order_ref") or order.get("order_id") or ""),
+             str(order.get("status") or "-"), f"Rp{int(order.get('total') or 0):,}")
+            for order in rows
+        ])
         for order in rows:
             ref = str(order.get("order_ref") or order.get("order_id") or "")
-            lines.append(
-                f"{html.escape(ref)} | {html.escape(str(order.get('status') or '-'))} | "
-                f"Rp{int(order.get('total') or 0):,}"
-            )
             if ref:
                 buttons.append([(f"VIEW {ref[:24]}", f"order_view:{ref}")])
         buttons.append([("BACK", "orders")])
-        await query.edit_message_text("\n".join(lines), reply_markup=_kb(buttons), parse_mode="HTML")
+        await query.edit_message_text("<b>RECENT ORDERS — READ ONLY</b>\n"+table,
+                                      reply_markup=_kb(buttons), parse_mode="HTML")
         return
     if action.startswith("order_view:"):
         import sin_district
@@ -315,11 +321,13 @@ async def _render(query, context, action):
             rows = conn.execute(
                 "SELECT id,started_at,total,success,failed,status FROM broadcast_runs ORDER BY id DESC LIMIT 10"
             ).fetchall()
-        body = "\n".join(
-            f"#{r['id']} | {r['status']} | total {r['total']} | sukses {r['success']} | gagal {r['failed']} | {r['started_at']}"
+        table = build_table(["ID", "STATUS", "TARGET", "OK", "GAGAL", "WAKTU"], [
+            (r["id"], r["status"], r["total"], r["success"], r["failed"], r["started_at"])
             for r in rows
-        ) or "Belum ada riwayat broadcast."
-        await query.edit_message_text("<b>BROADCAST HISTORY</b>\n" + body, reply_markup=_back(), parse_mode="HTML")
+        ])
+        await query.edit_message_text("<b>BROADCAST HISTORY</b>\n" + table if rows else
+                                      "<b>BROADCAST HISTORY</b>\nBelum ada riwayat broadcast.",
+                                      reply_markup=_back(), parse_mode="HTML")
         return
     if action == "testimonial":
         await query.edit_message_text("Testimonial: modul payment/testimonials.py mengelola pengiriman. Pengaturan channel/log dapat diperiksa melalui konfigurasi environment dan database settings. Tidak ada tindakan manual untuk memalsukan status pembayaran.", reply_markup=_back())
