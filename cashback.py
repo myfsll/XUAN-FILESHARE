@@ -103,8 +103,9 @@ def finalize_reservation(order_id):
     with db.connection() as c:
         r=c.execute("SELECT * FROM cashback_reservations WHERE order_id=? AND state='RESERVED'",(str(order_id),)).fetchone()
         if not r:return None
+        current=_wallet(c,r["user_id"])
         c.execute("""INSERT INTO cashback_ledger(user_id,order_id,kind,amount,balance_before,balance_after,description)
-          VALUES(?,?,'USED',?,?,?,?)""",(r["user_id"],str(order_id),r["amount"],r["balance_before"],r["balance_after"],"Cashback digunakan pada pembayaran VIP"))
+          VALUES(?,?,'USED',?,?,?,?)""",(r["user_id"],str(order_id),r["amount"],current+int(r["amount"]),current,"Cashback digunakan pada pembayaran VIP"))
         c.execute("UPDATE cashback_reservations SET state='USED' WHERE order_id=? AND state='RESERVED'",(str(order_id),))
         return int(r["amount"]),int(r["balance_after"])
 def release_reservation(order_id,reason="Order gagal atau kedaluwarsa"):
