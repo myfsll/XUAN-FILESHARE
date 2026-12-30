@@ -1,7 +1,6 @@
 """Automatic, idempotent SIN DISTRICT payment testimonials for Telegram."""
 import html
 import logging
-import os
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -16,16 +15,6 @@ from payment import store as payment_store
 
 logger = logging.getLogger("sin-district-testimonials")
 CHANNEL_SETTING = "district_testimonial_channel_id"
-
-
-def configured_channel_id():
-    """Resolve the persisted destination first, then the CH_TESTIMONIAL env var."""
-    configured = db.get_setting(CHANNEL_SETTING)
-    if configured is not None and str(configured).strip():
-        return str(configured).strip()
-    return os.getenv("CH_TESTIMONIAL", "").strip()
-
-
 JAKARTA = ZoneInfo("Asia/Jakarta")
 
 
@@ -114,7 +103,7 @@ async def publish_testimonial(application, order_ref):
         return False
     if order["status"] in {"cancelled", "expired", "payment_failed", "creating_payment", "awaiting_payment"}:
         return False
-    channel_id = configured_channel_id()
+    channel_id = db.get_setting(CHANNEL_SETTING)
     if not channel_id:
         with db.connection() as conn:
             inserted = conn.execute(
@@ -156,7 +145,6 @@ async def publish_testimonial(application, order_ref):
         if not claimed:
             return False
 
-    logger.info("Publishing testimonial order_ref=%s channel_id=%s", order_ref, channel_id)
     try:
         user = db.get_user(order["user_id"]) or {}
         message = build_testimonial(order, payment, user)
@@ -205,7 +193,6 @@ async def publish_testimonial(application, order_ref):
         await _notify_admins(application, f"⚠️ Testimoni SIN DISTRICT gagal dipublikasikan untuk order {order_ref}. Gunakan /retrytestimoni {order_ref}.")
         return False
 
-    logger.info("Testimonial published order_ref=%s channel_id=%s message_id=%s", order_ref, channel_id, sent.message_id)
     with db.connection() as conn:
         conn.execute(
             """UPDATE district_testimonial_publications
@@ -262,7 +249,7 @@ async def set_testimonial_channel(update, context):
 async def test_testimonial_channel(update, context):
     if not _admin(update):
         return
-    channel_id = configured_channel_id()
+    channel_id = db.get_setting(CHANNEL_SETTING)
     if not channel_id:
         await update.effective_message.reply_text("Channel testimoni belum dikonfigurasi.")
         return
@@ -317,7 +304,7 @@ async def send_testimonial_sample(update, context):
 async def delete_testimonial_channel(update, context):
     if not _admin(update):
         return
-    if not configured_channel_id():
+    if not db.get_setting(CHANNEL_SETTING):
         await update.effective_message.reply_text("Channel testimoni belum dikonfigurasi.")
         return
     keyboard = InlineKeyboardMarkup([[

@@ -196,7 +196,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         }))
         send = AsyncMock(return_value=SimpleNamespace(message_id=801))
         app = self._application(send)
-        with patch("sin_district.get_gateway", return_value=gateway), \\
+        with patch("sin_district.get_gateway", return_value=gateway), \
              patch("sin_district.deliver_paid_order", new=AsyncMock()):
             refreshed = await sin_district.refresh_order_payment(app, order["order_ref"])
         self.assertIn(refreshed["status"], {"preparing", "paid"})
