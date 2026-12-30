@@ -291,8 +291,22 @@ async def callback(update, context):
         context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id,"created_at":time.time()}
         await q.edit_message_text(f"Silakan kirim teks baru untuk <b>{LABELS[key]}</b>.\n/cancel untuk membatalkan.", parse_mode=ParseMode.HTML, reply_markup=_kb([[("CANCEL","cancel")]]))
     elif action == "all":
-        lines = [f"<b>{LABELS[k]}</b>\n<pre>{html.escape(get_text(k)[:250])}</pre>" for k in DEFAULTS]
-        await q.edit_message_text("\n\n".join(lines)[:3900], parse_mode=ParseMode.HTML, reply_markup=_kb([[("BACK","menu")]]))
+        await q.edit_message_text(
+            "📝 <b>ALL TEXT TEMPLATES</b>\nSeluruh konfigurasi dikirim dalam pesan terpisah agar tidak terpotong.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_kb([[("BACK", "menu")]]),
+        )
+        for key in DEFAULTS:
+            value = get_text(key)
+            chunks = [value[index:index + 500] for index in range(0, len(value), 500)] or [""]
+            for index, chunk in enumerate(chunks, 1):
+                heading = f"<b>{LABELS[key]}</b>"
+                if len(chunks) > 1:
+                    heading += f" — bagian {index}/{len(chunks)}"
+                await q.message.reply_text(
+                    heading + "\n<pre>" + html.escape(chunk) + "</pre>",
+                    parse_mode=ParseMode.HTML,
+                )
     elif action == "reset":
         await q.edit_message_text(
             "<b>RESET TEXT</b>\nPilih konfigurasi yang ingin dikembalikan ke default.",
