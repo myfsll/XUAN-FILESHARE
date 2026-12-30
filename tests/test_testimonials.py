@@ -9,7 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from telegram.error import BadRequest, TimedOut
+from telegram.error import BadRequest, Forbidden, TimedOut
 
 import sin_fileshare_db as db
 import sin_district
@@ -244,6 +244,18 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
         self.assertEqual(send.await_args.kwargs["chat_id"], self.channel_id)
+
+
+    async def test_missing_channel_post_permission_is_recorded_as_failed(self):
+        order = self._paid_order()
+        send = AsyncMock(side_effect=Forbidden("bot is not an administrator"))
+        self.assertFalse(await testimonials.publish_testimonial(
+            self._application(send), order["order_ref"]
+        ))
+        send.assert_awaited_once()
+        publication = testimonials.get_publication(order["order_ref"])
+        self.assertEqual(publication["status"], "FAILED")
+        self.assertIn("not an administrator", publication["last_error"])
 
     async def test_invalid_channel_id_is_logged_and_not_sent(self):
         order = self._paid_order()
