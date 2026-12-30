@@ -446,9 +446,10 @@ def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expecte
         discount, voucher = _voucher_discount(conn, voucher_code, subtotal)
         payable = subtotal - discount
         cashback_amount = int(cashback_amount or 0)
-        if cashback_amount < 0 or cashback_amount >= payable:
-            if cashback_amount:
-                raise ValueError("Cashback tidak boleh melebihi total tagihan; minimal pembayaran gateway harus lebih dari Rp0.")
+        if cashback_amount < 0:
+            raise ValueError("Nominal cashback tidak valid.")
+        if cashback_amount >= payable and cashback_amount:
+            raise ValueError("Cashback tidak boleh melebihi total tagihan; minimal pembayaran gateway harus lebih dari Rp0.")
         if cashback_amount:
             import cashback as cashback_service
             if cashback_service.setting("enabled") != "ON" or cashback_service.setting("use_enabled") != "ON":
@@ -1218,17 +1219,17 @@ async def _checkout_listvip(query, context, product_id, session_token, use_cashb
         await _edit_message(query, "Harga produk telah berubah. Periksa harga terbaru sebelum membayar.", _main_keyboard(), parse_mode=None)
         return
     choice = "cashback" if use_cashback else "normal"
-    if not confirm_product_session(session_token, user_id, choice):
-        await _edit_message(query, "Pilihan checkout ini sudah diproses dengan metode lain. Buka katalog untuk membuat pesanan baru.", _main_keyboard(), parse_mode=None)
-        return
     cashback_amount = 0
     if use_cashback:
         import cashback
         wallet = cashback.balance(user_id)
         cashback_amount = min(wallet, max(0, int(product["price"]) - 1))
-        if cashback_amount <= 0:
-            await _edit_message(query, "⚠️ Saldo cashback tidak mencukupi untuk checkout ini. Silakan bayar normal.", _main_keyboard(), parse_mode=None)
+        if cashback_amount <= 0 or wallet < int(cashback.setting("minimum_balance")):
+            await _edit_message(query, "⚠️ Saldo cashback tidak mencukupi untuk transaksi ini. Silakan bayar normal.", _main_keyboard(), parse_mode=None)
             return
+    if not confirm_product_session(session_token, user_id, choice):
+        await _edit_message(query, "Pilihan checkout ini sudah diproses dengan metode lain. Buka katalog untuk membuat pesanan baru.", _main_keyboard(), parse_mode=None)
+        return
     key = f"listvip:{user_id}:{session_token}:{choice}"
     order = None
     invoice = None
