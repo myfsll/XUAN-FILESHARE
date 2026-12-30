@@ -1,0 +1,268 @@
+"""Persistent Telegram text-template management for XUAN FILE SHARE."""
+import html
+import logging
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from html.parser import HTMLParser
+from telegram import InlineKeyboardMarkup
+from telegram.constants import ParseMode
+from telegram.ext import CommandHandler, MessageHandler, CallbackQueryHandler, filters
+from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
+import sin_fileshare_db as db
+
+log = logging.getLogger("sin-set-txt")
+SESSION_KEY = "set_txt_pending"
+PREFIX = "settxt:"
+MAX_TEXT = 4096
+
+DEFAULTS = {
+    "welcome": "Halo, {FIRST_NAME}! ✨\\n━━━━━━━━━━━━━━━━━━━━\\nSilakan lanjut ke menu untuk melihat katalog VIP 🛍️\\n━━━━━━━━━━━━━━━━━━━━\\nEnjoy ya! 💗",
+    "listvip": "🛍️ <b>LIST VIP</b>\\nPilih produk yang ingin kamu pesan.",
+    "help": "ℹ️ <b>HELP CENTER</b>\\nGunakan menu bot untuk melihat layanan yang tersedia.",
+    "about": "✨ <b>ABOUT XUAN FILE SHARE</b>\\nLayanan digital Xuan File Share.",
+    "order": "📦 <b>INFORMASI ORDER</b>\\nOrder: {ORDER_ID}\\nProduk: {PRODUCT_NAME}\\nTotal: {PRICE}\\nStatus: {STATUS}",
+    "payment": "💳 <b>INSTRUKSI PEMBAYARAN</b>\\nOrder: {ORDER_ID}\\nTotal: {PRICE}\\nSilakan selesaikan pembayaran sesuai instruksi QRIS.",
+    "paid": "✅ <b>PEMBAYARAN BERHASIL</b>\\nOrder: {ORDER_ID}\\nProduk: {PRODUCT_NAME}\\nTotal: {PRICE}\\nStatus: {STATUS}",
+    "pending": "⏳ <b>PEMBAYARAN PENDING</b>\\nOrder: {ORDER_ID}\\nStatus: {STATUS}",
+    "failed": "❌ <b>PEMBAYARAN GAGAL</b>\\nOrder: {ORDER_ID}\\nStatus: {STATUS}",
+    "testi": "⭐ <b>TESTIMONIAL</b>\\nTerima kasih telah order di Xuan File Share!",
+    "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\\n[Tulis pesan broadcast di sini]",
+}
+LABELS = {
+    "welcome":"WELCOME TEXT", "listvip":"LIST VIP TEXT", "help":"HELP TEXT",
+    "about":"ABOUT TEXT", "order":"ORDER TEXT", "payment":"PAYMENT TEXT",
+    "paid":"PAID TEXT", "pending":"PENDING TEXT", "failed":"FAILED TEXT",
+    "testi":"TESTIMONIAL TEXT", "broadcast":"BROADCAST TEXT",
+}
+COMMANDS = {
+    "setwelcometxt":"welcome", "setlistviptxt":"listvip", "sethelptxt":"help",
+    "setabouttxt":"about", "setordertxt":"order", "setpaymenttxt":"payment",
+    "setpaidtxt":"paid", "setpendingtxt":"pending", "setfailedtxt":"failed",
+    "settestitxt":"testi", "setbroadcasttxt":"broadcast",
+}
+RESET_COMMANDS = {"resetwelcometxt":"welcome", "resetlistviptxt":"listvip"}
+
+def _admin(update):
+    import bot
+    return bool(update.effective_user and update.effective_user.id in bot.ADMIN_IDS)
+
+def _private(update):
+    return bool(update.effective_chat and update.effective_chat.type == "private")
+
+def get_text(key):
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    return db.get_setting("txt_" + key, DEFAULTS[key])
+
+def set_text(key, value):
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    db.set_setting("txt_" + key, value)
+
+def reset_text(key):
+    set_text(key, DEFAULTS[key])
+
+def reset_all():
+    for key, value in DEFAULTS.items():
+        set_text(key, value)
+
+class _HTMLValidator(HTMLParser):
+    ALLOWED = {"b","strong","i","em","u","s","del","code","pre","a","blockquote","tg-spoiler","span"}
+    VOID = set()
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.error = None
+    def handle_starttag(self, tag, attrs):
+        if tag not in self.ALLOWED:
+            self.error = f"Tag HTML <{tag}> tidak didukung Telegram."
+            return
+        if tag == "a":
+            values = dict(attrs)
+            if not values.get("href","").startswith(("https://","http://","tg://","mailto:")):
+                self.error = "Tag <a> wajib memiliki href URL yang valid."
+        self.stack.append(tag)
+    def handle_startendtag(self, tag, attrs):
+        if tag not in self.ALLOWED:
+            self.error = f"Tag HTML <{tag}/> tidak didukung Telegram."
+    def handle_endtag(self, tag):
+        if not self.stack or self.stack[-1] != tag:
+            self.error = f"Tag </{tag}> tidak berpasangan atau urutannya salah."
+            return
+        self.stack.pop()
+
+def validate_text(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Teks tidak boleh kosong.")
+    if len(value.encode("utf-16-le")) // 2 > MAX_TEXT:
+        raise ValueError("Teks melebihi batas Telegram 4096 karakter UTF-16.")
+    parser = _HTMLValidator()
+    try:
+        parser.feed(value)
+        parser.close()
+    except Exception as exc:
+        raise ValueError("Format HTML tidak valid.") from exc
+    if parser.error:
+        raise ValueError(parser.error)
+    if parser.stack:
+        raise ValueError("Ada tag HTML yang belum ditutup: " + ", ".join(parser.stack))
+    if re.search(r"<[^>]*$", value):
+        raise ValueError("Tag HTML tidak lengkap.")
+    return value
+
+def render_text(key, user=None, bot=None, context=None):
+    """Render known placeholders; unknown or contextless tags become safe fallback text."""
+    user = user or {}
+    def attr(name):
+        return getattr(user, name, None) if not isinstance(user, dict) else user.get(name)
+    first = str(attr("first_name") or "Pengguna")
+    last = str(attr("last_name") or "")
+    username = str(attr("username") or "").lstrip("@") or "Tidak tersedia"
+    full = (first + (" " + last if last else "")).strip()
+    bot_name = getattr(bot, "first_name", None) or "Xuan File Share"
+    bot_username = getattr(bot, "username", None) or "Tidak tersedia"
+    now = datetime.now(ZoneInfo("Asia/Jakarta"))
+    values = {
+        "NAME": full, "FIRST_NAME": first, "LAST_NAME": last or "Tidak tersedia",
+        "USERNAME": username, "MENTION": f'<a href="tg://user?id={int(attr("id") or 0)}">{html.escape(full)}</a>' if attr("id") else html.escape(full),
+        "ID": str(attr("id") or "Tidak tersedia"), "USER_ID": str(attr("id") or "Tidak tersedia"),
+        "BOT_NAME": str(bot_name), "BOT_USERNAME": str(bot_username),
+        "DATE": now.strftime("%d-%m-%Y"), "TIME": now.strftime("%H:%M:%S"),
+        "DATETIME": now.strftime("%d-%m-%Y %H:%M:%S"),
+        "ORDER_ID": "Tidak tersedia", "PRODUCT_NAME": "Tidak tersedia",
+        "PRICE": "Tidak tersedia", "STATUS": "Tidak tersedia",
+    }
+    if context:
+        for tag in ("ORDER_ID","PRODUCT_NAME","PRICE","STATUS"):
+            value = context.get(tag.lower())
+            if value is not None:
+                values[tag] = str(value)
+    raw = get_text(key)
+    for tag, value in values.items():
+        safe = value if tag == "MENTION" else html.escape(value)
+        raw = raw.replace("{" + tag + "}", safe)
+    return re.sub(r"\\{[A-Z_]+\\}", "Tidak tersedia", raw)
+
+def _kb(rows):
+    return InlineKeyboardMarkup([[InlineKeyboardButton(text, callback_data=PREFIX+action) for text, action in row] for row in rows])
+
+def _menu():
+    rows = [[(LABELS[k], "view:"+k)] for k in DEFAULTS]
+    rows += [[("VIEW ALL TEXT", "all")], [("RESET TEXT", "reset")], [("BACK TO ADMIN PANEL", "panel")]]
+    return _kb(rows)
+
+async def _begin(update, context, key):
+    if not _admin(update) or not _private(update):
+        await update.effective_message.reply_text("⛔ SET TXT hanya untuk admin melalui chat pribadi.")
+        return
+    context.user_data[SESSION_KEY] = {"key":key, "admin_id":update.effective_user.id}
+    await update.effective_message.reply_text(
+        f"<b>{LABELS[key]}</b>\\n\\nTeks saat ini:\\n{get_text(key)}\\n\\nSilakan kirim teks baru. Format HTML Telegram didukung. Kirim /cancel untuk membatalkan.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_kb([[("CANCEL","cancel")]])
+    )
+
+async def _command(update, context):
+    key = COMMANDS[update.effective_message.text.split()[0].lstrip("/").split("@")[0].lower()]
+    await _begin(update, context, key)
+
+async def _reset_command(update, context):
+    if not _admin(update) or not _private(update):
+        await update.effective_message.reply_text("⛔ Khusus admin melalui chat pribadi.")
+        return
+    key = RESET_COMMANDS[update.effective_message.text.split()[0].lstrip("/").split("@")[0].lower()]
+    reset_text(key)
+    await update.effective_message.reply_text(f"✅ {LABELS[key]} berhasil dikembalikan ke default.")
+
+async def reset_all_command(update, context):
+    if not _admin(update) or not _private(update):
+        await update.effective_message.reply_text("⛔ Khusus admin melalui chat pribadi.")
+        return
+    reset_all()
+    await update.effective_message.reply_text("✅ Seluruh konfigurasi teks berhasil dikembalikan ke default.")
+
+async def list_command(update, context):
+    if not _admin(update) or not _private(update):
+        await update.effective_message.reply_text("⛔ Khusus admin melalui chat pribadi.")
+        return
+    lines = [f"• {LABELS[k]} — {'CUSTOM' if get_text(k) != DEFAULTS[k] else 'DEFAULT'}" for k in DEFAULTS]
+    await update.effective_message.reply_text("📝 <b>SET TXT MANAGEMENT</b>\\n" + "\\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_kb([[("OPEN SET TXT","menu")]]))
+
+async def cancel_command(update, context):
+    if context.user_data.pop(SESSION_KEY, None):
+        await update.effective_message.reply_text("Pengaturan teks dibatalkan.")
+    else:
+        await update.effective_message.reply_text("Tidak ada sesi SET TXT yang aktif.")
+
+async def text_input(update, context):
+    pending = context.user_data.get(SESSION_KEY)
+    if not pending:
+        return
+    if not _admin(update) or not _private(update) or pending.get("admin_id") != update.effective_user.id:
+        context.user_data.pop(SESSION_KEY, None)
+        return
+    value = update.effective_message.text
+    try:
+        validate_text(value)
+    except ValueError as exc:
+        await update.effective_message.reply_text(f"❌ {html.escape(str(exc))}\\nSilakan kirim ulang teks atau /cancel.")
+        return
+    key = pending["key"]
+    set_text(key, value)
+    context.user_data.pop(SESSION_KEY, None)
+    await update.effective_message.reply_text(
+        f"✅ <b>{LABELS[key]} BERHASIL DIPERBARUI!</b>\\nTeks baru berhasil disimpan dan akan digunakan pada pemanggilan template berikutnya.",
+        parse_mode=ParseMode.HTML
+    )
+
+async def callback(update, context):
+    q = update.callback_query
+    if not _admin(update) or not _private(update) or not q.message or q.message.chat_id != q.from_user.id:
+        await q.answer("Admin private chat only.", show_alert=True)
+        return
+    await q.answer()
+    action = q.data[len(PREFIX):]
+    if action == "menu":
+        await q.edit_message_text("<b>📝 SET TXT MANAGEMENT</b>\\nPilih template:", reply_markup=_menu(), parse_mode=ParseMode.HTML)
+    elif action == "panel":
+        await q.edit_message_text("<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\\nPilih modul.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MAIN MENU", callback_data="xap:home")]]), parse_mode=ParseMode.HTML)
+    elif action == "cancel":
+        context.user_data.pop(SESSION_KEY, None)
+        await q.edit_message_text("Pengeditan teks dibatalkan.", reply_markup=_menu())
+    elif action.startswith("view:"):
+        key = action.split(":",1)[1]
+        if key not in DEFAULTS:
+            await q.edit_message_text("Template tidak dikenal.", reply_markup=_menu())
+            return
+        context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id}
+        current = get_text(key)
+        await q.edit_message_text(f"<b>{LABELS[key]}</b>\\n\\n<pre>{html.escape(current[:3500])}</pre>", reply_markup=_kb([[("EDIT TEXT","edit:"+key)],[("BACK","menu"),("CANCEL","cancel")]]), parse_mode=ParseMode.HTML)
+    elif action.startswith("edit:"):
+        key = action.split(":",1)[1]
+        if key not in DEFAULTS:
+            await q.edit_message_text("Template tidak dikenal.", reply_markup=_menu())
+            return
+        context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id}
+        await q.edit_message_text(f"Silakan kirim teks baru untuk <b>{LABELS[key]}</b>.\\n/cancel untuk membatalkan.", parse_mode=ParseMode.HTML, reply_markup=_kb([[("CANCEL","cancel")]]))
+    elif action == "all":
+        lines = [f"<b>{LABELS[k]}</b>\\n<pre>{html.escape(get_text(k)[:250])}</pre>" for k in DEFAULTS]
+        await q.edit_message_text("\\n\\n".join(lines)[:3900], parse_mode=ParseMode.HTML, reply_markup=_kb([[("BACK","menu")]]))
+    elif action == "reset":
+        reset_all()
+        context.user_data.pop(SESSION_KEY, None)
+        await q.edit_message_text("✅ Seluruh teks berhasil di-reset ke default.", reply_markup=_menu())
+    else:
+        await q.edit_message_text("Aksi tidak dikenal.", reply_markup=_menu())
+
+def register(application):
+    for command, key in COMMANDS.items():
+        application.add_handler(CommandHandler(command, _command))
+    for command in RESET_COMMANDS:
+        application.add_handler(CommandHandler(command, _reset_command))
+    application.add_handler(CommandHandler("resetalltxt", reset_all_command))
+    application.add_handler(CommandHandler("settxt", list_command))
+    application.add_handler(CommandHandler("cancel", cancel_command))
+    application.add_handler(CallbackQueryHandler(callback, pattern=r"^settxt:"))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input))
