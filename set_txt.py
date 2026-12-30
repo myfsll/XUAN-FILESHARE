@@ -169,6 +169,9 @@ async def _begin(update, context, key):
     if not _admin(update) or not _private(update):
         await update.effective_message.reply_text("⛔ SET TXT hanya untuk admin melalui chat pribadi.")
         return
+    if context.user_data.get("product_admin_session"):
+        await update.effective_message.reply_text("Selesaikan atau batalkan edit produk yang sedang berjalan sebelum mengedit SET TXT.")
+        return
     context.user_data[SESSION_KEY] = {"key":key, "admin_id":update.effective_user.id, "created_at":time.time()}
     await update.effective_message.reply_text(
         f"<b>{LABELS[key]}</b>\n\nTeks saat ini:\n<pre>{html.escape(get_text(key)[:3000])}</pre>\n\nSilakan kirim teks baru. Format HTML Telegram didukung. Kirim /cancel untuk membatalkan.",
@@ -306,4 +309,4 @@ def register(application):
     application.add_handler(CommandHandler("about", about_command))
     application.add_handler(CommandHandler("cancel", cancel_command))
     application.add_handler(CallbackQueryHandler(callback, pattern=r"^settxt:"))
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input), group=2)
