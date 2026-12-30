@@ -62,6 +62,21 @@ def _qris_status_caption(order):
         progress = "⏳ Menunggu Pembayaran"
         activity_default = "Menunggu konfirmasi pembayaran dari sistem."
 
+    import set_txt
+    user = db.get_user(order.get("user_id")) or {}
+    if status in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
+        status_line = set_txt.render_text("paid", user=user, context={
+            "order_id": order.get("order_ref"), "price": f"Rp{subtotal:,}", "status": status.upper()
+        })
+    elif status in {"payment_failed", "cancelled", "expired"}:
+        status_line = set_txt.render_text("failed", user=user, context={
+            "order_id": order.get("order_ref"), "price": f"Rp{subtotal:,}", "status": status.upper()
+        })
+    else:
+        status_line = set_txt.render_text("pending", user=user, context={
+            "order_id": order.get("order_ref"), "price": f"Rp{subtotal:,}", "status": status.upper()
+        })
+
     events = order.get("events") or []
     event_status = (
         "paid" if status in {"paid", "preparing", "delivering", "delivery_failed", "completed"}
@@ -1053,7 +1068,7 @@ async def start(update, context):
     await show_shop_menu(update, context)
 
 
-def _listvip_text(products):
+def _listvip_text(products, user=None):
     import set_txt
     lines = [set_txt.render_text("listvip", user=user or {}), ""]
     if not products:
