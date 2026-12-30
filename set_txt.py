@@ -128,8 +128,8 @@ def render_text(key, user=None, bot=None, context=None):
     now = datetime.now(ZoneInfo("Asia/Jakarta"))
     values = {
         "NAME": full, "FIRST_NAME": first, "LAST_NAME": last or "Tidak tersedia",
-        "USERNAME": username, "MENTION": f'<a href="tg://user?id={int(attr("id") or 0)}">{html.escape(full)}</a>' if attr("id") else html.escape(full),
-        "ID": str(attr("id") or "Tidak tersedia"), "USER_ID": str(attr("id") or "Tidak tersedia"),
+        "USERNAME": username, "MENTION": f'<a href="tg://user?id={int(user_id)}">{html.escape(full)}</a>' if user_id else html.escape(full),
+        "ID": str(user_id or "Tidak tersedia"), "USER_ID": str(user_id or "Tidak tersedia"),
         "BOT_NAME": str(bot_name), "BOT_USERNAME": str(bot_username),
         "DATE": now.strftime("%d-%m-%Y"), "TIME": now.strftime("%H:%M:%S"),
         "DATETIME": now.strftime("%d-%m-%Y %H:%M:%S"),
@@ -146,7 +146,7 @@ def render_text(key, user=None, bot=None, context=None):
     for tag, value in values.items():
         safe = value if tag == "MENTION" else html.escape(value)
         raw = raw.replace("{" + tag + "}", safe)
-    return re.sub(r"\\{[A-Z_]+\\}", "Tidak tersedia", raw)
+    return re.sub(r"\{[A-Z_]+\}", "Tidak tersedia", raw)
 
 def _kb(rows):
     return InlineKeyboardMarkup([[InlineKeyboardButton(text, callback_data=PREFIX+action) for text, action in row] for row in rows])
