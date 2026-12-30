@@ -63,22 +63,49 @@ def _kb(rows):
     return InlineKeyboardMarkup([[ _btn(label, action) for label, action in row ] for row in rows])
 
 def _main_keyboard():
-    rows = [
-        [("DASHBOARD", "dashboard")],
-        [("PRODUCT MANAGEMENT", "products"), ("CATEGORY MANAGEMENT", "categories")],
-        [("ORDER MANAGEMENT", "orders"), ("PAYMENT SETTINGS", "payments")],
-        [("USER MANAGEMENT", "users"), ("BROADCAST MANAGEMENT", "broadcast")],
-        [("FILE MANAGEMENT", "files"), ("PROMO & DISCOUNT", "promo")],
-        [("TESTIMONIAL SETTINGS", "testimonial"), ("BOT COMMAND SETTINGS", "commands")],
-        [("HELP & INFORMATION", "help"), ("CHANNEL SETTINGS", "channels")],
-        [("BOT CONFIGURATION", "config"), ("SECURITY SETTINGS", "security")],
-        [("SYSTEM LOGS", "logs"), ("BACKUP & DATABASE", "backup")],
-        [("REFRESH", "dashboard"), ("CLOSE PANEL", "close")],
-    ]
-    return _kb(rows)
+    # The root panel intentionally exposes exactly six feature entry points.
+    return _kb([
+        [("PRODUCT MANAGE", "products")],
+        [("ORDER MANAGE", "orders")],
+        [("PAYMENT SETTINGS", "payments")],
+        [("USER MANAGE", "users")],
+        [("BROADCAST MANAGE", "broadcast")],
+        [("BOT CONFIGURATION", "config")],
+    ])
 
 def _back():
     return _kb([[("BACK", "home"), ("MAIN MENU", "home")]])
+
+def _section_keyboard(section):
+    menus = {
+        "products": [
+            [("PRODUCT CATALOG", "product_list")],
+            [("CATEGORY SETTINGS", "categories"), ("PRODUCT FILES", "files")],
+            [("PROMO & DISCOUNT", "promo")],
+        ],
+        "orders": [
+            [("ORDER RECORDS", "order_list")],
+            [("TESTIMONIAL / DELIVERY STATUS", "testimonial")],
+        ],
+        "payments": [
+            [("PAYMENT HISTORY", "payment_list")],
+            [("PAYMENT & PROMO INFO", "promo")],
+        ],
+        "users": [
+            [("USER LIST", "user_list")],
+        ],
+        "broadcast": [
+            [("CREATE TEXT BROADCAST", "broadcast_create")],
+            [("BROADCAST HISTORY", "broadcast_history")],
+        ],
+        "config": [
+            [("GENERAL SETTINGS", "config_settings")],
+            [("CHANNEL SETTINGS", "channels"), ("COMMAND SETTINGS", "commands")],
+            [("HELP SETTINGS", "help"), ("SECURITY", "security")],
+            [("SYSTEM LOGS", "logs"), ("BACKUP & DATABASE", "backup")],
+        ],
+    }
+    return _kb(menus.get(section, []) + [[("BACK", "home"), ("MAIN MENU", "home")]])
 
 def _stats_text():
     s = db.dashboard_stats()
@@ -98,12 +125,27 @@ async def open_panel(update, context):
 
 async def _render(query, context, action):
     if action in {"home", "dashboard"}:
-        await query.edit_message_text(_stats_text(), reply_markup=_main_keyboard(), parse_mode="HTML")
+        await query.edit_message_text(
+            "<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\\nPilih salah satu dari enam modul utama.",
+            reply_markup=_main_keyboard(), parse_mode="HTML")
         return
     if action == "close":
         await query.edit_message_text("Admin Panel ditutup.")
         return
-    if action == "products":
+    if action in {"products", "orders", "payments", "users", "broadcast", "config"}:
+        titles = {
+            "products": "PRODUCT MANAGE",
+            "orders": "ORDER MANAGE",
+            "payments": "PAYMENT SETTINGS",
+            "users": "USER MANAGE",
+            "broadcast": "BROADCAST MANAGE",
+            "config": "BOT CONFIGURATION",
+        }
+        await query.edit_message_text(
+            "<b>" + titles[action] + "</b>\\nPilih pengaturan atau tindakan:",
+            reply_markup=_section_keyboard(action), parse_mode="HTML")
+        return
+    if action == "products_legacy":
         import sin_district
         rows = sin_district.list_products_for_admin(20) if hasattr(sin_district, "list_products_for_admin") else []
         if rows:
@@ -118,7 +160,7 @@ async def _render(query, context, action):
         body = "\n".join(f"#{r['product_id']} {html.escape(r['name'])} | Rp{r['price']:,} | {'ON' if r['active'] else 'OFF'} | stock {r['stock']}" for r in rows) or "Belum ada produk."
         await query.edit_message_text("<b>PRODUCT DATABASE</b>\n"+body, reply_markup=_back(), parse_mode="HTML")
         return
-    if action == "users":
+    if action == "user_list":
         rows = db.list_users(20, 0)
         body = "\n".join(f"{r['user_id']} | @{html.escape(r['username'] or '-')} | {'BANNED' if r['is_banned'] else 'ACTIVE'}" for r in rows) or "Belum ada pengguna."
         await query.edit_message_text("<b>USER MANAGEMENT</b>\n"+body+"\n\nUntuk aksi ban/unban gunakan /ban dan /unban sampai workflow tombol tersedia.", reply_markup=_back(), parse_mode="HTML")
@@ -129,7 +171,7 @@ async def _render(query, context, action):
         body = "\n".join(f"{r['code']} | {html.escape(r['file_name'] or r['file_type'])} | {r['file_size'] or 0} bytes" for r in rows) or "Belum ada file."
         await query.edit_message_text("<b>FILE MANAGEMENT</b>\n"+body+"\n\nPenghapusan aman tersedia melalui /deletefile dengan konfirmasi.", reply_markup=_back(), parse_mode="HTML")
         return
-    if action == "payments":
+    if action == "payment_list":
         from payment import store
         rows = store.list_recent_payments(15)
         body = "\n".join(f"{html.escape(r['trx_id'])} | {html.escape(r['status'])} | Rp{int(r['amount']):,}" for r in rows) or "Belum ada transaksi."
@@ -139,7 +181,7 @@ async def _render(query, context, action):
         info = db.database_stats()
         await query.edit_message_text(f"<b>DATABASE</b>\nIntegrity: {html.escape(info['integrity'])}\nTables: {len(info['tables'])}\nPath: <code>{html.escape(info['path'])}</code>\n\nBackup file tersedia melalui /backup.", reply_markup=_back(), parse_mode="HTML")
         return
-    if action == "config":
+    if action == "config_settings":
         m = db.get_setting("maintenance", "OFF")
         p = db.get_setting("protect_content", "OFF")
         await query.edit_message_text(f"<b>BOT CONFIGURATION</b>\nMaintenance: {m}\nContent protection: {p}", reply_markup=_kb([[("TOGGLE MAINTENANCE", "toggle:maintenance"),("TOGGLE PROTECTION","toggle:protect_content")],[("BACK","home")]]), parse_mode="HTML")
@@ -165,8 +207,24 @@ async def _render(query, context, action):
         body = "\n".join(f"{r['created_at']} | user {r['user_id']} | {'OK' if r['success'] else 'FAIL'} | {r['file_code'] or r['batch_id'] or '-'}" for r in rows) or "Belum ada delivery log."
         await query.edit_message_text("<b>RECENT DELIVERY LOGS</b>\n"+body, reply_markup=_back(), parse_mode="HTML")
         return
-    if action == "broadcast":
+    if action == "broadcast_create":
         await query.edit_message_text("Broadcast aman saat ini tersedia melalui /broadcast: sistem membuat preview dan meminta konfirmasi sebelum mengirim. Media broadcast belum diimplementasikan.", reply_markup=_back())
+        return
+    if action == "order_list":
+        await query.edit_message_text(
+            "ORDER RECORDS\\nRiwayat order dikelola oleh modul district/order yang sudah ada. Status pembayaran tetap dikonfirmasi oleh gateway; tidak tersedia perubahan status manual.",
+            reply_markup=_back())
+        return
+    if action == "broadcast_history":
+        with db.connection() as conn:
+            rows = conn.execute(
+                "SELECT id,started_at,total,success,failed,status FROM broadcast_runs ORDER BY id DESC LIMIT 10"
+            ).fetchall()
+        body = "\\n".join(
+            f"#{r['id']} | {r['status']} | total {r['total']} | sukses {r['success']} | gagal {r['failed']} | {r['started_at']}"
+            for r in rows
+        ) or "Belum ada riwayat broadcast."
+        await query.edit_message_text("<b>BROADCAST HISTORY</b>\\n" + body, reply_markup=_back(), parse_mode="HTML")
         return
     if action == "testimonial":
         await query.edit_message_text("Testimonial: modul payment/testimonials.py mengelola pengiriman. Pengaturan channel/log dapat diperiksa melalui konfigurasi environment dan database settings. Tidak ada tindakan manual untuk memalsukan status pembayaran.", reply_markup=_back())
