@@ -624,6 +624,12 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
             "Could not replace Force Subscribe page after successful verification user_id=%s",
             update.effective_user.id,
         )
+    else:
+        # Remove only the temporary verification-success notice after 10 seconds.
+        # The main menu is sent as a separate message and is never scheduled here.
+        asyncio.create_task(
+            auto_delete(context, query.message.chat_id, query.message.message_id, 10)
+        )
 
     await send_start_menu(update, context)
 
@@ -764,8 +770,8 @@ async def batch_upload_callback(update: Update, context: ContextTypes.DEFAULT_TY
     await sin_batch.action(update, context, context.bot, BOT_USERNAME)
 
 
-async def auto_delete(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int):
-    await asyncio.sleep(DELETE_AFTER)
+async def auto_delete(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int, delay_seconds: int = DELETE_AFTER):
+    await asyncio.sleep(delay_seconds)
     try:
         # Shared-file cleanup must never target a menu pointer, even if a caller
         # accidentally passes a stale/wrong message_id.
