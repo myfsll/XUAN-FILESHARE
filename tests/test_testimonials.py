@@ -3,7 +3,7 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from telegram.error import TimedOut
 
@@ -176,6 +176,46 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
         send.assert_awaited_once()
+
+
+    async def test_payment_refresh_path_also_publishes_testimonial(self):
+        order = sin_district.create_order(self.user_id, {str(self.product_a): 1})
+        trx_id = "SBX-REFRESH-" + order["order_ref"]
+        sin_district.attach_payment(order["order_ref"], {
+            "trx_id": trx_id,
+            "amount": order["total"],
+            "status": "pending",
+            "provider": "qris",
+        })
+        gateway = SimpleNamespace(get_transaction=AsyncMock(return_value={
+            "trx_id": trx_id,
+            "amount": order["total"],
+            "note": order["order_ref"],
+            "status": "paid",
+            "provider": "qris",
+        }))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=801))
+        app = self._application(send)
+        with patch("sin_district.get_gateway", return_value=gateway), \\
+             patch("sin_district.deliver_paid_order", new=AsyncMock()):
+            refreshed = await sin_district.refresh_order_payment(app, order["order_ref"])
+        self.assertIn(refreshed["status"], {"preparing", "paid"})
+        send.assert_awaited_once()
+        self.assertEqual(
+            testimonials.get_publication(order["order_ref"])["status"], "PUBLISHED"
+        )
+
+    async def test_ch_testimonial_environment_variable_is_used_as_fallback(self):
+        order = self._paid_order()
+        db.set_setting(testimonials.CHANNEL_SETTING, "")
+        send = AsyncMock(return_value=SimpleNamespace(message_id=802))
+        app = self._application(send)
+        with patch.dict(os.environ, {"CH_TESTIMONIAL": self.channel_id}):
+            self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(send.await_args.kwargs["chat_id"], self.channel_id)
+        self.assertEqual(
+            testimonials.get_publication(order["order_ref"])["channel_id"], self.channel_id
+        )
 
     async def test_ambiguous_telegram_timeout_is_not_retried_to_avoid_duplicate(self):
         order = self._paid_order()

@@ -593,9 +593,18 @@ async def refresh_order_payment(application, order_ref):
                     application,
                     f"⚠️ Pembayaran terlambat untuk order {order_ref} yang berstatus {order['status']}. Perlu pemeriksaan manual."
                 )
-        elif order["status"] != "completed":
-            mark_paid(order_ref)
-            await deliver_paid_order(application, order_ref)
+        else:
+            if order["status"] != "completed":
+                mark_paid(order_ref)
+            # Payment refresh is an independent success path from the webhook.
+            # Publish here too; the publisher's order_ref claim makes this idempotent.
+            try:
+                from payment import testimonials
+                await testimonials.publish_testimonial(application, order_ref)
+            except Exception:
+                logger.exception("Testimonial publication failed after payment refresh for %s", order_ref)
+            if order["status"] != "completed":
+                await deliver_paid_order(application, order_ref)
     elif status == "expired" and changed:
         mark_expired(order_ref)
     return get_order(order_ref)
@@ -1382,6 +1391,11 @@ async def callback(update, context):
                     gateway_status = "unknown"
             if gateway_status == "paid":
                 mark_paid(order_ref)
+                try:
+                    from payment import testimonials
+                    await testimonials.publish_testimonial(context.application, order_ref)
+                except Exception:
+                    logger.exception("Testimonial publication failed in paid cancellation check for %s", order_ref)
                 await deliver_paid_order(context.application, order_ref)
                 result_text = "Pembayaran sudah berhasil. Pesanan tetap diproses dan tidak dibatalkan."
             elif gateway_status == "expired":
@@ -1425,6 +1439,11 @@ async def callback(update, context):
             latest_order = get_order(order_ref, q.from_user.id)
             if latest_order and latest_order["status"] in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
                 result_text = "Pembayaran berhasil terdeteksi. Pesanan tetap diproses dan tidak dibatalkan."
+                try:
+                    from payment import testimonials
+                    await testimonials.publish_testimonial(context.application, order_ref)
+                except Exception:
+                    logger.exception("Testimonial publication failed after paid cancellation race for %s", order_ref)
                 if latest_order["status"] in {"paid", "preparing", "delivery_failed"}:
                     mark_paid(order_ref)
                     await deliver_paid_order(context.application, order_ref)
