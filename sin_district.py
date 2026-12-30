@@ -42,16 +42,16 @@ async def _delete_invoice_notice_later(bot, chat_id, message_id, delay=10):
 def _qris_status_caption(order):
     status = str((order or {}).get("status") or "").lower()
     if status in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
-        return ("<b>💳 PEMBAYARAN BERHASIL!</b>\\n"
-                "Status: ✅ <b>PAID</b>\\n\\n"
+        return ("<b>💳 PEMBAYARAN BERHASIL!</b>\n"
+                "Status: ✅ <b>PAID</b>\n\n"
                 "Terima kasih! Pembayaran VIP kamu berhasil diverifikasi.")
     if status in {"expired", "cancelled", "payment_failed"}:
         label = "EXPIRED" if status == "expired" else ("DIBATALKAN" if status == "cancelled" else "GAGAL")
-        return ("<b>💳 STATUS PEMBAYARAN</b>\\n"
-                f"Status: ❌ <b>{label}</b>\\n\\n"
+        return ("<b>💳 STATUS PEMBAYARAN</b>\n"
+                f"Status: ❌ <b>{label}</b>\n\n"
                 "Invoice ini sudah tidak dapat dibayar. Silakan buat pesanan baru melalui menu toko.")
-    return ("<b>💳 PEMBAYARAN VIP</b>\\n"
-            "Status: ⏳ <b>MENUNGGU PEMBAYARAN</b>\\n\\n"
+    return ("<b>💳 PEMBAYARAN VIP</b>\n"
+            "Status: ⏳ <b>MENUNGGU PEMBAYARAN</b>\n\n"
             "Silakan selesaikan pembayaran melalui QRIS di atas.")
 
 
