@@ -193,20 +193,26 @@ async def setrate_cmd(update,context):
     except (ValueError,TypeError) as e:await update.effective_message.reply_text(html.escape(str(e)))
 async def add_cmd(update,context):
     if not _admin(update):return
-    if len(context.args)<3:await update.effective_message.reply_text("Format: /addcashback <USER_ID> <NOMINAL> <ALASAN>");return
+    if len(context.args)<2:
+        await update.effective_message.reply_text("Format: /addcashback <USER_ID> <NOMINAL> [ALASAN]");return
     try:
-        uid=int(context.args[0]);amount=int(context.args[1]);_,after=manual_change(update.effective_user.id,uid,amount,"ADMIN_ADD"," ".join(context.args[2:]))
+        uid=int(context.args[0]);amount=int(context.args[1])
+        reason=" ".join(context.args[2:]) or "Manual cashback addition by admin"
+        _,after=manual_change(update.effective_user.id,uid,amount,"ADMIN_ADD",reason)
         await update.effective_message.reply_text(f"Cashback ditambahkan. Saldo sekarang {_money(after)}.")
-        try:await context.bot.send_message(uid,f"🎉 CASHBACK RECEIVED!\nKamu mendapatkan cashback {_money(amount)}.\nSaldo wallet sekarang: {_money(after)}.")
+        try:await context.bot.send_message(uid,f"🎉 CASHBACK RECEIVED!\\nKamu mendapatkan cashback {_money(amount)}.\\nSaldo wallet sekarang: {_money(after)}.")
         except Exception:log.info("Could not notify cashback recipient",exc_info=True)
     except (ValueError,TypeError) as e:await update.effective_message.reply_text(html.escape(str(e)))
 async def deduct_cmd(update,context):
     if not _admin(update):return
-    if len(context.args)<3:await update.effective_message.reply_text("Format: /deductcashback <USER_ID> <NOMINAL> <ALASAN>");return
+    if len(context.args)<2:
+        await update.effective_message.reply_text("Format: /deductcashback <USER_ID> <NOMINAL> [ALASAN]");return
     try:
-        before,after=manual_change(update.effective_user.id,int(context.args[0]),int(context.args[1]),"ADMIN_DEDUCT"," ".join(context.args[2:]))
+        reason=" ".join(context.args[2:]) or "Manual cashback deduction by admin"
+        before,after=manual_change(update.effective_user.id,int(context.args[0]),int(context.args[1]),"ADMIN_DEDUCT",reason)
         await update.effective_message.reply_text(f"Saldo dikurangi: {_money(before)} → {_money(after)}.")
     except (ValueError,TypeError) as e:await update.effective_message.reply_text(html.escape(str(e)))
+
 async def user_cmd(update,context):
     if not _admin(update):return
     if len(context.args)!=1 or not context.args[0].isdigit():await update.effective_message.reply_text("Format: /cashbackuser <USER_ID>");return
@@ -262,8 +268,9 @@ async def input_handler(update,context):
         try:
             if action=="user":
                 await update.effective_message.reply_text(f"Saldo user {int(parts[0])}: {_money(balance(int(parts[0])))}")
-            elif len(parts)==3:
-                before,after=manual_change(update.effective_user.id,int(parts[0]),int(parts[1]),"ADMIN_ADD" if action=="add" else "ADMIN_DEDUCT",parts[2])
+            elif len(parts)>=2:
+                reason=parts[2] if len(parts)>2 else ("Manual cashback addition by admin" if action=="add" else "Manual cashback deduction by admin")
+                before,after=manual_change(update.effective_user.id,int(parts[0]),int(parts[1]),"ADMIN_ADD" if action=="add" else "ADMIN_DEDUCT",reason)
                 await update.effective_message.reply_text(f"Saldo berubah: {_money(before)} → {_money(after)}.")
             else:raise ValueError("Format tidak valid.")
         except (ValueError,TypeError,IndexError) as e:await update.effective_message.reply_text(html.escape(str(e)))
@@ -274,7 +281,6 @@ def panel_keyboard():
     [InlineKeyboardButton("📊 SET CASHBACK RATE",callback_data=PREFIX+"rate")],
     [InlineKeyboardButton("MINIMUM PURCHASE",callback_data=PREFIX+"minimum"),InlineKeyboardButton("MAX CASHBACK",callback_data=PREFIX+"maximum")],
     [InlineKeyboardButton("MINIMUM BALANCE",callback_data=PREFIX+"minbalance"),InlineKeyboardButton("USE CASHBACK ON/OFF",callback_data=PREFIX+"use")],
-    [InlineKeyboardButton("EXPIRY DAYS (0=OFF)",callback_data=PREFIX+"expiry")],
     [InlineKeyboardButton("💰 ADD USER CASHBACK",callback_data=PREFIX+"add"),InlineKeyboardButton("➖ DEDUCT USER CASHBACK",callback_data=PREFIX+"deduct")],
     [InlineKeyboardButton("👤 USER CASHBACK BALANCE",callback_data=PREFIX+"user")],
     [InlineKeyboardButton("📜 CASHBACK HISTORY",callback_data=PREFIX+"history")],
