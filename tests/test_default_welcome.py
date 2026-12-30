@@ -71,6 +71,7 @@ class DefaultWelcomeTests(unittest.TestCase):
     def test_active_vip_count_uses_current_membership_and_unique_channels(self):
         import bot
 
+        sin_district.init_db()
         sin_district.add_product("VIP A", "test", 1000, "-100111")
         sin_district.add_product("VIP A duplicate", "test", 1000, "-100111")
         sin_district.add_product("VIP B", "test", 1000, "-100222")
