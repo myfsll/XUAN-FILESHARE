@@ -72,35 +72,35 @@ def _rupiah(value):
 
 
 def build_testimonial(order, payment, user):
+    """Build the public receipt-style post using verified order/payment data."""
     items = order.get("items") or []
     if not items:
         raise ValueError("Order tidak memiliki item produk.")
-    buyer_name = (user or {}).get("first_name") or "Customer"
-    username = (user or {}).get("username")
-    username_text = "@" + username.lstrip("@") if username else "Tidak tersedia"
-    product_lines = "\n".join(
+
+    product_lines = "\\n".join(
         f"• {html.escape(str(item['product_name']))}"
-        + (f" × {int(item['quantity'])}" if int(item.get("quantity") or 1) > 1 else "")
+        + (f" × {int(item.get('quantity') or 1)}" if int(item.get("quantity") or 1) > 1 else "")
         for item in items
     )
-    paid_at = payment.get("paid_at") or payment.get("updated_at")
+    total_quantity = sum(int(item.get("quantity") or 1) for item in items)
+    receipt_lines = (
+        f"Produk         : {product_lines}\\n"
+        f"Jumlah Produk  : {total_quantity}\\n"
+        f"Order ID       : {html.escape(str(order['order_ref']))}\\n"
+        f"Total          : {_rupiah(payment['amount'])}\\n"
+        "Metode         : QRIS"
+    )
     return (
-        "<b>🔔 TESTIMONI TRANSAKSI — SIN DISTRICT</b>\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        f"🗓 <b>Tanggal:</b> {_timestamp(paid_at)}\n\n"
-        f"👤 <b>Buyer:</b> {html.escape(str(buyer_name))}\n\n"
-        f"🆔 <b>ID Buyer:</b>\n<code>{int(order['user_id'])}</code>\n\n"
-        f"📨 <b>Username:</b> {html.escape(username_text)}\n\n"
-        f"🛍 <b>Produk:</b>\n{product_lines}\n\n"
-        f"📦 <b>Jumlah Produk:</b> {len(items)}\n\n"
-        f"🧾 <b>Order ID:</b>\n<code>{html.escape(str(order['order_ref']))}</code>\n\n"
-        f"💰 <b>Total:</b> {_rupiah(payment['amount'])}\n\n"
-        "🏦 <b>Metode:</b> QRIS\n\n"
-        "━━━━━━━━━━━━━━━━━━\n\n"
-        "Terima kasih sudah order layanan <b>SIN DISTRICT</b>.\n\n"
-        "👋🏻 <b>𝐏𝐞𝐧𝐠𝐞𝐧 𝐎𝐫𝐝𝐞𝐫 𝐂𝐞𝐩𝐚𝐭?</b>\n\n"
-        "<b>𝐌𝐮𝐝𝐚𝐡? 𝐓𝐫𝐚𝐧𝐬𝐚𝐤𝐬𝐢 𝐎𝐭𝐨𝐦𝐚𝐭𝐢𝐬?</b>\n\n"
-        "<b>𝐒𝐢𝐥𝐚𝐤𝐚𝐧 𝐊𝐥𝐢𝐤 𝐓𝐨𝐦𝐛𝐨𝐥 𝐃𝐢 𝐁𝐚𝐰𝐚𝐡 👇</b>"
+        "<b>TESTIMONI ORDER SIN DISTRICT</b>\\n"
+        "🟩 <b>Pembayaran diterima</b>\\n"
+        "📝 <b>Detail Pembayaran</b>\\n"
+        "<pre>" + receipt_lines + "</pre>\\n"
+        "━━━━━━━━━━━━━━━━━━━━\\n"
+        "Terima kasih sudah order layanan\\n"
+        "<b>SIN DISTRICT.</b>\\n\\n"
+        "👋 <b>Pengen Order Cepat?</b>\\n"
+        "<b>Mudah? Transaksi Otomatis?</b>\\n"
+        "<b>Silakan Klik Tombol Di Bawah 👇</b>"
     )
 
 
