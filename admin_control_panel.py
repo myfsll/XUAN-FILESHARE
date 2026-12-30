@@ -136,7 +136,7 @@ async def _render(query, context, action):
     if action == "set_txt":
         import set_txt
         await query.edit_message_text(
-            "<b>📝 SET TXT MANAGEMENT</b>\\nPilih jenis teks yang ingin dikelola.",
+            "<b>📝 SET TXT MANAGEMENT</b>\nPilih jenis teks yang ingin dikelola.",
             reply_markup=set_txt._menu(), parse_mode="HTML")
         return
     if action in {"products", "orders", "payments", "users", "broadcast", "config"}:
