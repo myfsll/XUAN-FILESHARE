@@ -753,7 +753,16 @@ def format_order(order):
         f"• {html.escape(e['created_at'])} — {html.escape(e['status'])}: {html.escape(e['note'])}"
         for e in order["events"][-5:]
     )
+    import set_txt
+    owner = db.get_user(order["user_id"]) or {}
+    template = set_txt.render_text("order", user=owner, context={
+        "order_id": order["order_ref"],
+        "product_name": ", ".join(i["product_name"] for i in order["items"]),
+        "price": f"Rp{int(order['total']):,}",
+        "status": status_labels.get(status, status.upper()),
+    })
     return (
+        template + "\n\n"
         f"<b>SIN DISTRICT — ORDER TRACKER</b>\n"
         f"ID: <code>{html.escape(order['order_ref'])}</code>\n"
         f"Status: <b>{status_labels.get(status, status.upper())}</b>\n\n"
@@ -1225,10 +1234,12 @@ async def _checkout_listvip(query, context, product_id, session_token):
             photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=kb
         )
         set_order_messages(order["order_ref"], query.message.chat_id, qris_message_id=qris_message.message_id)
-        instruction = await _edit_message(
-            query, f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
-            parse_mode=ParseMode.HTML,
-        )
+        import set_txt
+        payment_text = set_txt.render_text("payment", user=update.effective_user, bot=context.bot, context={
+            "order_id": order["order_ref"], "product_name": "LIST VIP",
+            "price": f"Rp{int(order['total']):,}", "status": "PENDING",
+        })
+        instruction = await _edit_message(query, payment_text, parse_mode=ParseMode.HTML)
         set_order_messages(order["order_ref"], query.message.chat_id, payment_message_id=instruction.message_id)
         asyncio.create_task(
             _delete_invoice_notice_later(context.bot, query.message.chat_id, instruction.message_id, 10)
@@ -1325,9 +1336,13 @@ async def _checkout(query, context, mode="bulk"):
         )
         set_order_messages(order["order_ref"], query.message.chat_id,
                            qris_message_id=qris_message.message_id)
-        instruction = await _safe_edit_message_text(query.edit_message_text,
-            f"Invoice <code>{order['order_ref']}</code> berhasil dibuat. Silakan selesaikan pembayaran QRIS.",
-            parse_mode=ParseMode.HTML,
+        import set_txt
+        payment_text = set_txt.render_text("payment", user=update.effective_user, bot=context.bot, context={
+            "order_id": order["order_ref"], "product_name": "LIST VIP",
+            "price": f"Rp{int(order['total']):,}", "status": "PENDING",
+        })
+        instruction = await _safe_edit_message_text(
+            query.edit_message_text, payment_text, parse_mode=ParseMode.HTML,
         )
         set_order_messages(order["order_ref"], query.message.chat_id,
                            payment_message_id=instruction.message_id)
@@ -1645,8 +1660,13 @@ async def deliver_paid_order(application, order_ref):
                         ("\n".join(qty_links), item["id"]),
                     )
             links.extend(qty_links)
-        text = "<b>PEMBAYARAN BERHASIL — AKSES PRODUK</b>\n"
-        text += f"Order: <code>{html.escape(order_ref)}</code>\n\n"
+        import set_txt
+        owner = db.get_user(order["user_id"]) or {}
+        product_summary = ", ".join(item["product_name"] for item in order["items"])
+        text = set_txt.render_text("paid", user=owner, bot=application.bot, context={
+            "order_id": order_ref, "product_name": product_summary,
+            "price": f"Rp{int(order['total']):,}", "status": "PAID",
+        }) + "\n\n"
         text += "\n".join(f"{idx}. <code>{html.escape(link)}</code>" for idx, link in enumerate(links, 1))
         text += f"\n\nMasa berlaku link: {INVITE_TTL // 3600} jam. Setiap link hanya dapat digunakan satu akun."
         await application.bot.send_message(order["user_id"], text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
@@ -1834,7 +1854,14 @@ def format_testimonial(order_ref):
     item = dict(row)
     buyer_id = str(item["user_id"])
     masked_id = ("*" * max(0, len(buyer_id) - 4)) + buyer_id[-4:]
+    import set_txt
+    user = db.get_user(item["user_id"]) or {}
+    template = set_txt.render_text("testi", user=user, context={
+        "order_id": item["order_ref"], "product_name": item["product_summary"],
+        "price": "Tidak tersedia", "status": "COMPLETED",
+    })
     return (
+        template + "\n\n"
         "<b>🔔 TESTIMONI TRANSAKSI — SIN DISTRICT</b>\n"
         f"Tanggal: {html.escape(item['created_at'])}\n"
         f"Buyer: {html.escape(item['buyer_name'] or 'Customer')}\n"
