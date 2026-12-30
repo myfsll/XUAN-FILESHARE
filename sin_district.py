@@ -619,16 +619,19 @@ def mark_expired(order_ref):
 
 
 def mark_paid(order_ref):
+    changed = False
     with db.connection() as conn:
         row = conn.execute("SELECT * FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
         if not row or row["status"] in {"completed", "cancelled", "expired"}:
             return False
         if row["status"] in {"paid", "preparing", "delivery_failed"}:
             return True
-        conn.execute(
-            "UPDATE district_orders SET status='paid',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_ref=?",
+        changed = conn.execute(
+            "UPDATE district_orders SET status='paid',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_ref=? AND status NOT IN ('paid','preparing','delivering','delivery_failed','completed','cancelled','expired')",
             (str(order_ref),),
-        )
+        ).rowcount == 1
+        if not changed:
+            return False
         if row["voucher_code"]:
             conn.execute("UPDATE district_vouchers SET used_count=used_count+1 WHERE code=?", (row["voucher_code"],))
         _event(conn, order_ref, "paid", "Pembayaran terverifikasi oleh KiPay.")
@@ -637,8 +640,14 @@ def mark_paid(order_ref):
             (str(order_ref),),
         )
         _event(conn, order_ref, "preparing", "Sistem menyiapkan akses produk.")
-        return True
-
+    # The only callers are gateway-verified PAID paths (webhook/status refresh).
+    # Cashback ledger has a unique order_id claim, so repeated paid callbacks cannot award twice.
+    try:
+        import cashback
+        cashback.apply_earned(str(order_ref))
+    except Exception:
+        logger.exception("Cashback award failed for verified paid order %s", order_ref)
+    return True
 
 async def refresh_order_payment(application, order_ref):
     """Refresh an order from KiPay before rendering its progress tracker."""
