@@ -63,7 +63,7 @@ def _kb(rows):
     return InlineKeyboardMarkup([[ _btn(label, action) for label, action in row ] for row in rows])
 
 def _main_keyboard():
-    # The root panel intentionally exposes exactly six feature entry points.
+    # The root panel exposes the six original modules plus SET TXT.
     return _kb([
         [("PRODUCT MANAGE", "products")],
         [("ORDER MANAGE", "orders")],
