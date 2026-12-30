@@ -39,6 +39,20 @@ async def _delete_invoice_notice_later(bot, chat_id, message_id, delay=10):
                     chat_id, message_id, exc_info=True)
 
 
+def _validate_kipay_amount(amount):
+    """Reject amounts outside KiPay's documented integer range before making an API call."""
+    try:
+        amount = int(amount)
+    except (TypeError, ValueError):
+        raise KipayError("Nominal pembayaran harus berupa bilangan bulat.")
+    if amount < 1000 or amount > 100_000_000:
+        raise KipayError(
+            "Total setelah diskon/cashback harus antara Rp1.000 dan Rp100.000.000. "
+            "Kurangi cashback yang digunakan atau pilih metode pembayaran normal."
+        )
+    return amount
+
+
 def _qris_status_caption(order):
     """Render the VIP tracker from persisted order/payment state and event timestamps."""
     order = order or {}
@@ -1200,8 +1214,11 @@ async def _show_product_confirmation(query, context, product_id, session_token=N
             f"👛 Saldo Cashback: <b>Rp{wallet:,}</b>\n\n"
             "Pilih metode pembayaran. Penggunaan cashback bersifat opsional.")
     rows = [[_button("💳 BAYAR NORMAL", f"listvip:confirm:{token}", "success")]]
-    if wallet > 0 and int(wallet) >= int(__import__("cashback").setting("minimum_balance")) and price > 1:
-        rows.append([_button(f"👛 GUNAKAN CASHBACK (maks Rp{min(wallet,price-1):,})", f"listvip:confirmcash:{token}", "success")])
+    # KiPay requires at least Rp1,000 to create an invoice. Keep that
+    # minimum payable amount when calculating the maximum usable wallet balance.
+    max_cashback = min(wallet, max(0, price - 1000))
+    if max_cashback > 0 and int(wallet) >= int(__import__("cashback").setting("minimum_balance")):
+        rows.append([_button(f"👛 GUNAKAN CASHBACK (maks Rp{max_cashback:,})", f"listvip:confirmcash:{token}", "success")])
     rows.append([_button("BATALKAN / KEMBALI KE MENU TOKO", f"listvip:cancelconfirm:{token}", "danger")])
     keyboard = InlineKeyboardMarkup(rows)
     import sin_banners
@@ -1228,7 +1245,8 @@ async def _checkout_listvip(query, context, product_id, session_token, use_cashb
     if use_cashback:
         import cashback
         wallet = cashback.balance(user_id)
-        cashback_amount = min(wallet, max(0, int(product["price"]) - 1))
+        # Leave at least Rp1,000 for the KiPay invoice; never reserve more cashback.
+        cashback_amount = min(wallet, max(0, int(product["price"]) - 1000))
         if cashback_amount <= 0 or wallet < int(cashback.setting("minimum_balance")):
             await _edit_message(query, "⚠️ Saldo cashback tidak mencukupi untuk transaksi ini. Silakan bayar normal.", _main_keyboard(), parse_mode=None)
             return
@@ -1270,6 +1288,7 @@ async def _checkout_listvip(query, context, product_id, session_token, use_cashb
         mode = os.getenv("KIPAY_MODE", "").strip().lower()
         if mode not in {"sandbox", "production"}:
             raise KipayError("KIPAY_MODE harus diatur eksplisit ke sandbox atau production.")
+        _validate_kipay_amount(order["total"])
         invoice = await gateway.create_transaction(order["total"], order["order_ref"])
         trx_id = str(invoice.get("trx_id", ""))
         if mode == "sandbox" and (str(invoice.get("mode", "")).lower() != "sandbox" or not trx_id.startswith("SBX-")):
@@ -1373,6 +1392,7 @@ async def _checkout(query, context, mode="bulk"):
         payment_mode = os.getenv("KIPAY_MODE", "").strip().lower()
         if payment_mode not in {"sandbox", "production"}:
             raise KipayError("KIPAY_MODE harus diatur eksplisit ke sandbox atau production.")
+        _validate_kipay_amount(order["total"])
         invoice = await gateway.create_transaction(order["total"], order["order_ref"])
         if payment_mode == "sandbox" and (
             str(invoice.get("mode", "")).lower() != "sandbox"
