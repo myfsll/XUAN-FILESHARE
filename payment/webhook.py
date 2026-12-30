@@ -66,9 +66,11 @@ def _status_payload(response):
 
 
 async def webhook_handler(request):
-    logger.info("[KIPAY] WEBHOOK_RECEIVED method=%s path=%s", request.method, request.path)
-    if request.method != "POST":
-        raise web.HTTPMethodNotAllowed(request.method, ["POST"])
+    method = getattr(request, "method", "POST")
+    path = getattr(request, "path", "/kipay/webhook")
+    logger.info("[KIPAY] WEBHOOK_RECEIVED method=%s path=%s", method, path)
+    if method != "POST":
+        raise web.HTTPMethodNotAllowed(method, ["POST"])
     if request.content_type.lower() != "application/json":
         raise web.HTTPUnsupportedMediaType(text="webhook must use application/json")
     secret = os.getenv("KIPAY_WEBHOOK_SECRET", "").strip()
