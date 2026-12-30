@@ -134,7 +134,8 @@ def init_db():
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             paid_at TEXT, completed_at TEXT, admin_note TEXT,
-            stock_released INTEGER NOT NULL DEFAULT 0
+            stock_released INTEGER NOT NULL DEFAULT 0,
+            cashback_used INTEGER NOT NULL DEFAULT 0
         )""")
         order_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_orders)")}
         for name, declaration in {
@@ -144,6 +145,7 @@ def init_db():
             "qris_message_id": "INTEGER",
             "payment_message_id": "INTEGER",
             "cancellation_requested_at": "TEXT",
+            "cashback_used": "INTEGER NOT NULL DEFAULT 0",
         }.items():
             if name not in order_columns:
                 conn.execute(f"ALTER TABLE district_orders ADD COLUMN {name} {declaration}")
@@ -182,10 +184,13 @@ def init_db():
         )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS district_product_confirmations (
             token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
-            quoted_price INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+            quoted_price INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', checkout_choice TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        confirm_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_product_confirmations)")}
+        if "checkout_choice" not in confirm_columns:
+            conn.execute("ALTER TABLE district_product_confirmations ADD COLUMN checkout_choice TEXT")
         cart_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_cart_items)")}
         if "updated_at" not in cart_columns:
             conn.execute("ALTER TABLE district_cart_items ADD COLUMN updated_at TEXT")
@@ -248,20 +253,17 @@ def get_product_confirmation(token, user_id):
     return dict(row) if row else None
 
 
-def confirm_product_session(token, user_id):
+def confirm_product_session(token, user_id, choice="normal"):
     with db.connection() as conn:
         changed = conn.execute(
-            """UPDATE district_product_confirmations SET status='confirmed',updated_at=CURRENT_TIMESTAMP
+            """UPDATE district_product_confirmations SET status='confirmed',checkout_choice=?,updated_at=CURRENT_TIMESTAMP
                WHERE token=? AND user_id=? AND status='pending'""",
-            (str(token), int(user_id)),
+            (str(choice), str(token), int(user_id)),
         ).rowcount
         if changed:
             return True
-        row = conn.execute(
-            "SELECT status FROM district_product_confirmations WHERE token=? AND user_id=?",
-            (str(token), int(user_id)),
-        ).fetchone()
-        return bool(row and row["status"] == "confirmed")
+        row = conn.execute("SELECT status,checkout_choice FROM district_product_confirmations WHERE token=? AND user_id=?", (str(token), int(user_id))).fetchone()
+        return bool(row and row["status"] == "confirmed" and row["checkout_choice"] == str(choice))
 
 def cancel_product_session(token, user_id):
     with db.connection() as conn:
@@ -407,7 +409,7 @@ def _voucher_discount(conn, code, subtotal):
     return min(subtotal, discount), v
 
 
-def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expected_prices=None):
+def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expected_prices=None, cashback_amount=0):
     if not cart:
         raise ValueError("Keranjang masih kosong.")
     with db.connection() as conn:
@@ -442,15 +444,36 @@ def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expecte
             subtotal += product["price"] * qty
             items.append((product, qty))
         discount, voucher = _voucher_discount(conn, voucher_code, subtotal)
+        payable = subtotal - discount
+        cashback_amount = int(cashback_amount or 0)
+        if cashback_amount < 0 or cashback_amount >= payable:
+            if cashback_amount:
+                raise ValueError("Cashback tidak boleh melebihi total tagihan; minimal pembayaran gateway harus lebih dari Rp0.")
+        if cashback_amount:
+            import cashback as cashback_service
+            cashback_service.init_db()
+            if cashback_service.setting("enabled") != "ON" or cashback_service.setting("use_enabled") != "ON":
+                raise ValueError("Penggunaan cashback sedang tidak aktif.")
+            wallet = conn.execute("SELECT balance FROM cashback_wallets WHERE user_id=?", (int(user_id),)).fetchone()
+            available = int(wallet["balance"]) if wallet else 0
+            if available < int(cashback_service.setting("minimum_balance")) or available < cashback_amount:
+                raise ValueError("Saldo cashback tidak mencukupi.")
         order_ref = "SD-" + secrets.token_hex(5).upper()
-        total = subtotal - discount
+        total = payable - cashback_amount
         conn.execute(
             """INSERT INTO district_orders(
-                   order_ref,user_id,subtotal,discount,total,status,voucher_code,idempotency_key
-               ) VALUES(?,?,?,?,?,'creating_payment',?,?)""",
+                   order_ref,user_id,subtotal,discount,total,status,voucher_code,idempotency_key,cashback_used
+               ) VALUES(?,?,?,?,?,'creating_payment',?,?,?)""",
             (order_ref, int(user_id), subtotal, discount, total,
-             voucher["code"] if voucher else None, idempotency_key),
+             voucher["code"] if voucher else None, idempotency_key, cashback_amount),
         )
+        if cashback_amount:
+            wallet_before = int(conn.execute("SELECT balance FROM cashback_wallets WHERE user_id=?", (int(user_id),)).fetchone()["balance"])
+            wallet_after = wallet_before - cashback_amount
+            deducted = conn.execute("UPDATE cashback_wallets SET balance=balance-?,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND balance>=?", (cashback_amount,int(user_id),cashback_amount)).rowcount
+            if not deducted:
+                raise ValueError("Saldo cashback berubah. Silakan ulangi checkout.")
+            conn.execute("INSERT INTO cashback_reservations(order_id,user_id,amount,balance_before,balance_after,state) VALUES(?,?,?,?,?,?)", (order_ref,int(user_id),cashback_amount,wallet_before,wallet_after,"RESERVED"))
         for product, qty in items:
             if product["stock"] != -1:
                 reserved = conn.execute(
