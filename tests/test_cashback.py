@@ -4,6 +4,7 @@ import unittest
 
 import sin_fileshare_db as db
 import cashback
+import sin_district
 
 
 class CashbackWalletTests(unittest.TestCase):
@@ -12,6 +13,7 @@ class CashbackWalletTests(unittest.TestCase):
         self.old=db.DB_PATH
         db.DB_PATH=os.path.join(self.temp.name,"wallet.sqlite3")
         db.init_db()
+        sin_district.init_db()
         cashback.init_db()
 
     def tearDown(self):
