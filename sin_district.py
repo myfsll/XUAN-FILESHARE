@@ -40,21 +40,51 @@ async def _delete_invoice_notice_later(bot, chat_id, message_id, delay=10):
 
 
 def _qris_status_caption(order):
-    status = str((order or {}).get("status") or "").lower()
+    """Render the VIP tracker from persisted order/payment state and event timestamps."""
+    order = order or {}
+    status = str(order.get("status") or "awaiting_payment").lower()
+    subtotal = int(order.get("subtotal") or 0)
+    amount = f"Rp{subtotal:,}".replace(",", ".")
     if status in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
-        return ("<b>💳 PEMBAYARAN BERHASIL!</b>\n"
-                "Status: ✅ <b>PAID</b>\n\n"
-                "Terima kasih! Pembayaran VIP kamu berhasil diverifikasi.")
-    if status in {"expired", "cancelled", "payment_failed"}:
-        label = "EXPIRED" if status == "expired" else ("DIBATALKAN" if status == "cancelled" else "GAGAL")
-        return ("<b>💳 STATUS PEMBAYARAN</b>\n"
-                f"Status: ❌ <b>{label}</b>\n\n"
-                "Invoice ini sudah tidak dapat dibayar. Silakan buat pesanan baru melalui menu toko.")
-    return ("<b>💳 PEMBAYARAN VIP</b>\n"
-            "Status: ⏳ <b>MENUNGGU PEMBAYARAN</b>\n\n"
-            "Silakan selesaikan pembayaran melalui QRIS di atas.")
+        status_line = "Status: ✅ <b>PEMBAYARAN BERHASIL</b>"
+        progress = "🟩━━━━━━━━━━ 100%\n✅ Pembayaran Berhasil"
+        activity_default = "Pembayaran berhasil diverifikasi oleh sistem."
+    elif status == "expired":
+        status_line = "Status: ❌ <b>PEMBAYARAN KEDALUWARSA</b>"
+        progress = "🟥 Transaksi Kedaluwarsa"
+        activity_default = "Batas waktu pembayaran telah berakhir."
+    elif status in {"payment_failed", "cancelled"}:
+        status_line = "Status: ❌ <b>PEMBAYARAN GAGAL</b>"
+        progress = "🟥 Pembayaran Gagal"
+        activity_default = "Sistem mendeteksi pembayaran gagal."
+    else:
+        status_line = "Status: ⏳ <b>MENUNGGU PEMBAYARAN</b>"
+        progress = "⏳ Menunggu Pembayaran"
+        activity_default = "Menunggu konfirmasi pembayaran dari sistem."
 
+    events = order.get("events") or []
+    relevant = next((event for event in reversed(events)
+                     if str(event.get("status") or "").lower() == status), None)
+    activity = str((relevant or {}).get("note") or activity_default)
+    timestamp = str((relevant or {}).get("created_at") or "")
+    activity_text = html.escape(activity)
+    if timestamp:
+        activity_text += f"\n🕒 {html.escape(timestamp)}"
 
+    return (
+        "<b>💳 PEMBAYARAN VIP</b>\n"
+        f"{status_line}\n\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "<b>📦 ORDER TRACKER</b>\n"
+        "🛒 Produk: VIP\n"
+        f"💰 Subtotal: {amount}\n"
+        "💳 Pembayaran: QRIS\n"
+        f"📊 Progress: {progress}\n\n"
+        "<b>🕒 Aktivitas Terakhir:</b>\n"
+        f"{activity_text}\n\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "Silakan scan QRIS di atas untuk menyelesaikan pembayaran."
+    )
 
 
 def init_db():
@@ -1174,14 +1204,7 @@ async def _checkout_listvip(query, context, product_id, session_token):
             await _notify_admins(context.application, f"Order {order['order_ref']} berubah status sebelum QRIS ditampilkan; QRIS tidak dikirim.")
             await _edit_message(query, "Status pesanan berubah sebelum QRIS ditampilkan. Hubungi admin jika perlu pemeriksaan.", InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]]), parse_mode=None)
             return
-        caption = (
-            f"<b>SIN DISTRICT — QRIS INVOICE</b>\n"
-            f"Order: <code>{order['order_ref']}</code>\n"
-            f"Produk: <b>{html.escape(product['name'])}</b>\n"
-            f"<b>Total bayar: Rp{int(invoice['amount']):,}</b>\n"
-            f"Status: MENUNGGU PEMBAYARAN\nKedaluwarsa: {html.escape(str(invoice.get('expires_at') or '-'))}\n\n"
-            "Setelah pembayaran terverifikasi, akses akan dikirim otomatis."
-        )
+        caption = _qris_status_caption(get_order(order["order_ref"], user_id))
         from io import BytesIO
         photo = BytesIO(qr)
         photo.name = "sin-district-qris.png"
@@ -1280,14 +1303,7 @@ async def _checkout(query, context, mode="bulk"):
             await _edit_message(query, "Status pesanan berubah sebelum QRIS ditampilkan. Hubungi admin jika perlu pemeriksaan.", InlineKeyboardMarkup([[_button("MENU TOKO", "district:menu", "danger")]]), parse_mode=None)
             return
         expires = invoice.get("expires_at") or "-"
-        caption = (
-            f"<b>SIN DISTRICT — QRIS INVOICE</b>\n"
-            f"Order: <code>{order['order_ref']}</code>\n"
-            f"Subtotal: Rp{order['subtotal']:,}\nDiskon: Rp{order['discount']:,}\n"
-            f"<b>Total bayar: Rp{int(invoice['amount']):,}</b>\n"
-            f"Status: MENUNGGU PEMBAYARAN\nKedaluwarsa: {html.escape(str(expires))}\n\n"
-            "Setelah pembayaran terverifikasi, akses akan dikirim otomatis."
-        )
+        caption = _qris_status_caption(get_order(order["order_ref"], user_id))
         from io import BytesIO
         photo = BytesIO(qr)
         photo.name = "sin-district-qris.png"
