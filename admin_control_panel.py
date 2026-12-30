@@ -103,6 +103,7 @@ def _section_keyboard(section):
             [("GENERAL SETTINGS", "config_settings")],
             [("CHANNEL SETTINGS", "channels"), ("COMMAND SETTINGS", "commands")],
             [("HELP SETTINGS", "help"), ("SECURITY", "security")],
+            [("👛 CASHBACK MANAGEMENT", "cashback")],
             [("SYSTEM LOGS", "logs"), ("BACKUP & DATABASE", "backup")],
         ],
     }
@@ -127,11 +128,15 @@ async def open_panel(update, context):
 async def _render(query, context, action):
     if action in {"home", "dashboard"}:
         await query.edit_message_text(
-            "<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\nPilih salah satu dari enam modul utama.",
+            "<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\nPilih salah satu modul utama.",
             reply_markup=_main_keyboard(), parse_mode="HTML")
         return
     if action == "close":
         await query.edit_message_text("Admin Panel ditutup.")
+        return
+    if action == "cashback":
+        import cashback
+        await query.edit_message_text("<b>👛 CASHBACK MANAGEMENT</b>\\nPilih tindakan pengelolaan wallet:", reply_markup=cashback.panel_keyboard(), parse_mode="HTML")
         return
     if action == "set_txt":
         import set_txt
