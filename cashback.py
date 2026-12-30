@@ -1,132 +1,252 @@
-"""XUAN Cashback Wallet: persistent wallet, immutable ledger and admin/user commands."""
+"""XUAN Cashback Wallet service and Telegram handlers."""
 import html
 import logging
-from datetime import datetime, timedelta, timezone
 from telegram import InlineKeyboardMarkup
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.ext import CommandHandler, CallbackQueryHandler, MessageHandler, filters
 import sin_fileshare_db as db
 
-log = logging.getLogger("xuan-cashback")
-PREFIX = "xcash:"
-DEFAULTS = {"enabled":"OFF","use_enabled":"ON","kind":"PERCENTAGE","rate":"0","fixed":"0",
-            "minimum_purchase":"0","maximum_per_order":"0","minimum_balance":"0","expiry_days":"0"}
+log=logging.getLogger("xuan-cashback")
+PREFIX="xcash:"
+DEFAULTS={"enabled":"OFF","use_enabled":"ON","kind":"PERCENTAGE","rate":"0","fixed":"0",
+"minimum_purchase":"0","maximum_per_order":"0","minimum_balance":"0","expiry_days":"0"}
 
 def init_db():
     db.init_db()
     with db.connection() as c:
         c.execute("""CREATE TABLE IF NOT EXISTS cashback_wallets(
-            user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0 CHECK(balance>=0),
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+            user_id INTEGER PRIMARY KEY,balance INTEGER NOT NULL DEFAULT 0 CHECK(balance>=0),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         c.execute("""CREATE TABLE IF NOT EXISTS cashback_ledger(
-            transaction_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
-            order_id TEXT, kind TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>=0),
-            balance_before INTEGER NOT NULL, balance_after INTEGER NOT NULL,
-            description TEXT NOT NULL DEFAULT '', admin_id INTEGER,
+            transaction_id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,order_id TEXT,
+            kind TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>=0),balance_before INTEGER NOT NULL,
+            balance_after INTEGER NOT NULL,description TEXT NOT NULL DEFAULT '',admin_id INTEGER,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_cashback_earned_order ON cashback_ledger(order_id) WHERE order_id IS NOT NULL AND kind='EARNED'")
         c.execute("CREATE INDEX IF NOT EXISTS idx_cashback_user_history ON cashback_ledger(user_id,transaction_id DESC)")
         c.execute("""CREATE TABLE IF NOT EXISTS cashback_reservations(
-            order_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, amount INTEGER NOT NULL,
-            state TEXT NOT NULL DEFAULT 'RESERVED', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-        for k,v in DEFAULTS.items():
-            c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",("cashback_"+k,v))
+            order_id TEXT PRIMARY KEY,user_id INTEGER NOT NULL,amount INTEGER NOT NULL,
+            balance_before INTEGER NOT NULL DEFAULT 0,balance_after INTEGER NOT NULL DEFAULT 0,
+            state TEXT NOT NULL DEFAULT 'RESERVED',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        cols={x["name"] for x in c.execute("PRAGMA table_info(cashback_reservations)")}
+        for col in ("balance_before","balance_after"):
+            if col not in cols:c.execute(f"ALTER TABLE cashback_reservations ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+        for k,v in DEFAULTS.items():c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",("cashback_"+k,v))
 
-def setting(k):
-    return db.get_setting("cashback_"+k, DEFAULTS[k])
-
+def setting(k):return db.get_setting("cashback_"+k,DEFAULTS[k])
 def configure(k,v):
-    if k not in DEFAULTS: raise ValueError("Pengaturan tidak dikenal.")
+    if k not in DEFAULTS:raise ValueError("Pengaturan tidak dikenal.")
     db.set_setting("cashback_"+k,str(v))
-
-def _wallet(c, uid):
+def _wallet(c,uid):
     c.execute("INSERT OR IGNORE INTO cashback_wallets(user_id) VALUES(?)",(int(uid),))
-    return c.execute("SELECT balance FROM cashback_wallets WHERE user_id=?",(int(uid),)).fetchone()["balance"]
-
+    return int(c.execute("SELECT balance FROM cashback_wallets WHERE user_id=?",(int(uid),)).fetchone()["balance"])
 def balance(uid):
-    with db.connection() as c: return int(_wallet(c,uid))
-
+    init_db()
+    with db.connection() as c:return _wallet(c,uid)
+def _money(n):return "Rp"+format(int(n),",").replace(",",".")
 def stats():
+    init_db()
     with db.connection() as c:
         return dict(c.execute("""SELECT
-          COALESCE(SUM(CASE WHEN kind='EARNED' THEN amount ELSE 0 END),0) earned,
-          COALESCE(SUM(CASE WHEN kind='USED' THEN amount ELSE 0 END),0) used,
-          COALESCE(SUM(CASE WHEN kind='ADMIN_ADD' THEN amount ELSE 0 END),0) added,
-          COALESCE(SUM(CASE WHEN kind='ADMIN_DEDUCT' THEN amount ELSE 0 END),0) deducted,
-          COUNT(DISTINCT user_id) users FROM cashback_ledger""").fetchone())
-
-def history(uid, limit=12):
+        COALESCE(SUM(CASE WHEN kind='EARNED' THEN amount ELSE 0 END),0) earned,
+        COALESCE(SUM(CASE WHEN kind='USED' THEN amount ELSE 0 END),0) used,
+        COALESCE(SUM(CASE WHEN kind='ADMIN_ADD' THEN amount ELSE 0 END),0) added,
+        COALESCE(SUM(CASE WHEN kind='ADMIN_DEDUCT' THEN amount ELSE 0 END),0) deducted,
+        COUNT(DISTINCT user_id) users FROM cashback_ledger""").fetchone())
+def history(uid,limit=12):
+    init_db()
+    with db.connection() as c:return [dict(x) for x in c.execute("SELECT * FROM cashback_ledger WHERE user_id=? ORDER BY transaction_id DESC LIMIT ?",(int(uid),int(limit))).fetchall()]
+def admin_history(limit=20):
+    init_db()
+    with db.connection() as c:return [dict(x) for x in c.execute("SELECT * FROM cashback_ledger ORDER BY transaction_id DESC LIMIT ?",(int(limit),)).fetchall()]
+def manual_change(admin_id,uid,amount,kind,reason):
+    init_db();amount=int(amount);uid=int(uid);reason=str(reason).strip()
+    if uid<=0 or amount<=0 or amount>1_000_000_000:raise ValueError("User ID dan nominal harus positif dan valid.")
+    if kind not in {"ADMIN_ADD","ADMIN_DEDUCT"}:raise ValueError("Jenis perubahan tidak valid.")
+    if not reason:raise ValueError("Alasan perubahan wajib diisi.")
     with db.connection() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM cashback_ledger WHERE user_id=? ORDER BY transaction_id DESC LIMIT ?",(int(uid),int(limit))).fetchall()]
-
-def admin_history(limit=15):
-    with db.connection() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM cashback_ledger ORDER BY transaction_id DESC LIMIT ?",(int(limit),)).fetchall()]
-
-def manual_change(admin_id, uid, amount, kind, reason):
-    amount=int(amount); uid=int(uid); reason=str(reason).strip()
-    if uid<=0 or amount<=0 or amount>1_000_000_000: raise ValueError("User ID dan nominal harus positif dan valid.")
-    if kind not in {"ADMIN_ADD","ADMIN_DEDUCT"}: raise ValueError("Jenis perubahan tidak valid.")
-    if not reason: raise ValueError("Alasan perubahan wajib diisi.")
-    with db.connection() as c:
-        before=int(_wallet(c,uid))
-        if kind=="ADMIN_DEDUCT" and before<amount: raise ValueError("Saldo pengguna tidak mencukupi.")
+        before=_wallet(c,uid)
+        if kind=="ADMIN_DEDUCT" and before<amount:raise ValueError("Saldo pengguna tidak mencukupi.")
         after=before+amount if kind=="ADMIN_ADD" else before-amount
         c.execute("UPDATE cashback_wallets SET balance=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",(after,uid))
-        c.execute("""INSERT INTO cashback_ledger(user_id,kind,amount,balance_before,balance_after,description,admin_id)
-                     VALUES(?,?,?,?,?,?,?)""",(uid,kind,amount,before,after,reason,int(admin_id)))
+        c.execute("INSERT INTO cashback_ledger(user_id,kind,amount,balance_before,balance_after,description,admin_id) VALUES(?,?,?,?,?,?,?)",(uid,kind,amount,before,after,reason,int(admin_id)))
     return before,after
-
-def calculate_earned(base_amount):
-    if setting("enabled")!="ON": return 0
-    base=int(base_amount)
-    if base<int(setting("minimum_purchase")): return 0
-    if setting("kind")=="FIXED": value=int(setting("fixed"))
-    else: value=(base*int(setting("rate")))//100
+def calculate_earned(base):
+    if setting("enabled")!="ON":return 0
+    base=int(base)
+    if base<int(setting("minimum_purchase")):return 0
+    amount=int(setting("fixed")) if setting("kind")=="FIXED" else base*int(setting("rate"))//100
     cap=int(setting("maximum_per_order"))
-    if cap>0: value=min(value,cap)
-    return max(0,value)
-
+    return max(0,min(amount,cap) if cap>0 else amount)
 def apply_earned(order_id):
-    """Award once, in the same SQLite transaction as the wallet update."""
+    """Award only for an already verified paid order, exactly once per order_ref."""
     init_db()
     import sin_district
     order=sin_district.get_order(order_id)
-    if not order or order["status"] not in {"paid","preparing","delivering","delivery_failed","completed"}:
-        return 0,None
-    amount=calculate_earned(int(order["total"]))
-    uid=int(order["user_id"])
-    if amount<=0: return 0,balance(uid)
+    if not order or order["status"] not in {"paid","preparing","delivering","delivery_failed","completed"}:return 0,None
+    uid=int(order["user_id"]);amount=calculate_earned(int(order["total"]))
+    if amount<=0:return 0,balance(uid)
     with db.connection() as c:
-        before=int(_wallet(c,uid)); after=before+amount
-        claimed=c.execute(
-            """INSERT OR IGNORE INTO cashback_ledger(
-                 user_id,order_id,kind,amount,balance_before,balance_after,description
-               ) VALUES(?,?,'EARNED',?,?,?,?)""",
-            (uid,str(order_id),amount,before,after,"Cashback transaksi VIP terverifikasi")
-        ).rowcount
-        if not claimed:
-            return 0,int(_wallet(c,uid))
+        before=_wallet(c,uid);after=before+amount
+        claimed=c.execute("""INSERT OR IGNORE INTO cashback_ledger
+          (user_id,order_id,kind,amount,balance_before,balance_after,description)
+          VALUES(?,?,'EARNED',?,?,?,?)""",(uid,str(order_id),amount,before,after,"Cashback transaksi VIP terverifikasi")).rowcount
+        if not claimed:return 0,_wallet(c,uid)
         c.execute("UPDATE cashback_wallets SET balance=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",(after,uid))
     return amount,after
+def finalize_reservation(order_id):
+    init_db()
+    with db.connection() as c:
+        r=c.execute("SELECT * FROM cashback_reservations WHERE order_id=? AND state='RESERVED'",(str(order_id),)).fetchone()
+        if not r:return None
+        c.execute("""INSERT INTO cashback_ledger(user_id,order_id,kind,amount,balance_before,balance_after,description)
+          VALUES(?,?,'USED',?,?,?,?)""",(r["user_id"],str(order_id),r["amount"],r["balance_before"],r["balance_after"],"Cashback digunakan pada pembayaran VIP"))
+        c.execute("UPDATE cashback_reservations SET state='USED' WHERE order_id=? AND state='RESERVED'",(str(order_id),))
+        return int(r["amount"]),int(r["balance_after"])
+def release_reservation(order_id,reason="Order gagal atau kedaluwarsa"):
+    init_db()
+    with db.connection() as c:
+        r=c.execute("SELECT * FROM cashback_reservations WHERE order_id=? AND state='RESERVED'",(str(order_id),)).fetchone()
+        if not r:return False
+        before=_wallet(c,r["user_id"]);after=before+int(r["amount"])
+        c.execute("UPDATE cashback_wallets SET balance=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",(after,r["user_id"]))
+        c.execute("""INSERT INTO cashback_ledger(user_id,order_id,kind,amount,balance_before,balance_after,description)
+          VALUES(?,?,'REFUND_REVERSAL',?,?,?,?)""",(r["user_id"],str(order_id),r["amount"],before,after,str(reason)))
+        c.execute("UPDATE cashback_reservations SET state='RELEASED' WHERE order_id=? AND state='RESERVED'",(str(order_id),))
+        return True
+def _admin(update):
+    import bot
+    return bool(update.effective_user and update.effective_user.id in bot.ADMIN_IDS)
+def _private(update):return bool(update.effective_chat and update.effective_chat.type=="private")
+
+async def mycashback(update,context):
+    u=update.effective_user
+    name=html.escape(" ".join(x for x in [u.first_name,u.last_name] if x) or "Pengguna")
+    await update.effective_message.reply_text(f"👛 <b>XUAN CASHBACK WALLET</b>\n\n👤 Pemilik: {name}\n🆔 User ID: <code>{u.id}</code>\n\n💰 Saldo Cashback: <b>{_money(balance(u.id))}</b>\n\n📌 Saldo ini merupakan uang virtual yang hanya dapat digunakan untuk potongan pembelian VIP berikutnya.\n\n🔐 Tidak dapat dicairkan atau ditransfer.",parse_mode="HTML")
+async def cashback_info(update,context):
+    kind=setting("kind");value=f"{setting('rate')}%" if kind=="PERCENTAGE" else _money(setting("fixed"))
+    await update.effective_message.reply_text(f"👛 <b>XUAN CASHBACK WALLET</b>\nStatus: {'AKTIF' if setting('enabled')=='ON' else 'NONAKTIF'}\nJenis: {kind}\nNilai: {value}\nMinimal pembelian: {_money(setting('minimum_purchase'))}\nMaksimal cashback: {_money(setting('maximum_per_order')) if int(setting('maximum_per_order')) else 'Tidak dibatasi'}\n\nCashback adalah saldo virtual non-tunai untuk potongan pembelian VIP di dalam bot. Tidak dapat dicairkan atau ditransfer.",parse_mode="HTML")
+async def cashback_history_user(update,context):
+    rows=admin_history() if _admin(update) else history(update.effective_user.id)
+    lines=["📜 <b>RIWAYAT CASHBACK</b>"]
+    for x in rows:lines.append(f"#{x['transaction_id']} • user <code>{x['user_id']}</code> • {html.escape(x['kind'])} • {_money(x['amount'])} • saldo {_money(x['balance_after'])}\n<code>{html.escape(x['created_at'])}</code>")
+    await update.effective_message.reply_text("\n\n".join(lines) if len(lines)>1 else "Belum ada riwayat cashback.",parse_mode="HTML")
+async def settings_cmd(update,context):
+    if not _admin(update):return
+    text="\n".join(f"{k}: {setting(k)}" for k in DEFAULTS)
+    await update.effective_message.reply_text("<b>👛 CASHBACK SETTINGS</b>\n"+text,parse_mode="HTML")
+async def enable_cmd(update,context):
+    if _admin(update):configure("enabled","ON");await update.effective_message.reply_text("Cashback berhasil diaktifkan.")
+async def disable_cmd(update,context):
+    if _admin(update):configure("enabled","OFF");await update.effective_message.reply_text("Cashback berhasil dinonaktifkan.")
 async def setrate_cmd(update,context):
-    if not _admin(update): return
+    if not _admin(update):return
     args=list(context.args or [])
     try:
-        if len(args)==1 and args[0].isdigit():
-            kind,value="PERCENTAGE",int(args[0])
+        if len(args)==1 and args[0].isdigit():kind,value="PERCENTAGE",int(args[0])
         elif len(args)==2 and args[0].lower() in {"percentage","percent","persen","fixed","nominal"}:
-            kind="FIXED" if args[0].lower() in {"fixed","nominal"} else "PERCENTAGE"
-            value=int(args[1])
-        else:
-            raise ValueError("Format: /setcashback <0-100> atau /setcashback fixed <nominal>.")
-        if value<0 or (kind=="PERCENTAGE" and value>100) or value>1_000_000_000:
-            raise ValueError("Nilai cashback di luar batas.")
-        configure("kind",kind)
-        configure("fixed" if kind=="FIXED" else "rate",value)
-        await update.effective_message.reply_text(
-            f"Jenis cashback: {kind}. Nilai: {value if kind=='PERCENTAGE' else _money(value)}{'%' if kind=='PERCENTAGE' else ''}.")
-    except (ValueError,TypeError) as e:
-        await update.effective_message.reply_text(html.escape(str(e)))
+            kind="FIXED" if args[0].lower() in {"fixed","nominal"} else "PERCENTAGE";value=int(args[1])
+        else:raise ValueError("Format: /setcashback <0-100> atau /setcashback fixed <nominal>.")
+        if value<0 or value>1_000_000_000 or (kind=="PERCENTAGE" and value>100):raise ValueError("Nilai cashback di luar batas.")
+        configure("kind",kind);configure("fixed" if kind=="FIXED" else "rate",value)
+        await update.effective_message.reply_text(f"Jenis cashback {kind} disimpan: {value if kind=='PERCENTAGE' else _money(value)}{'%' if kind=='PERCENTAGE' else ''}.")
+    except (ValueError,TypeError) as e:await update.effective_message.reply_text(html.escape(str(e)))
+async def add_cmd(update,context):
+    if not _admin(update):return
+    if len(context.args)<3:await update.effective_message.reply_text("Format: /addcashback <USER_ID> <NOMINAL> <ALASAN>");return
+    try:
+        uid=int(context.args[0]);amount=int(context.args[1]);_,after=manual_change(update.effective_user.id,uid,amount,"ADMIN_ADD"," ".join(context.args[2:]))
+        await update.effective_message.reply_text(f"Cashback ditambahkan. Saldo sekarang {_money(after)}.")
+        try:await context.bot.send_message(uid,f"🎉 CASHBACK RECEIVED!\nKamu mendapatkan cashback {_money(amount)}.\nSaldo wallet sekarang: {_money(after)}.")
+        except Exception:log.info("Could not notify cashback recipient",exc_info=True)
+    except (ValueError,TypeError) as e:await update.effective_message.reply_text(html.escape(str(e)))
+async def deduct_cmd(update,context):
+    if not _admin(update):return
+    if len(context.args)<3:await update.effective_message.reply_text("Format: /deductcashback <USER_ID> <NOMINAL> <ALASAN>");return
+    try:
+        before,after=manual_change(update.effective_user.id,int(context.args[0]),int(context.args[1]),"ADMIN_DEDUCT"," ".join(context.args[2:]))
+        await update.effective_message.reply_text(f"Saldo dikurangi: {_money(before)} → {_money(after)}.")
+    except (ValueError,TypeError) as e:await update.effective_message.reply_text(html.escape(str(e)))
+async def user_cmd(update,context):
+    if not _admin(update):return
+    if len(context.args)!=1 or not context.args[0].isdigit():await update.effective_message.reply_text("Format: /cashbackuser <USER_ID>");return
+    await update.effective_message.reply_text(f"Saldo user {context.args[0]}: {_money(balance(int(context.args[0])))}")
+async def stats_cmd(update,context):
+    if not _admin(update):return
+    x=stats();await update.effective_message.reply_text(f"<b>📊 CASHBACK STATISTICS</b>\nTotal diberikan: {_money(x['earned'])}\nTotal digunakan: {_money(x['used'])}\nAdmin add: {_money(x['added'])}\nAdmin deduct: {_money(x['deducted'])}\nPengguna wallet: {x['users']}",parse_mode="HTML")
+async def admin_history_cmd(update,context):
+    if not _admin(update):return
+    await cashback_history_user(update,context)
 
+async def panel_callback(update,context):
+    q=update.callback_query
+    if not q or not q.data.startswith(PREFIX):return
+    if not _admin(update) or not _private(update) or not q.message or q.message.chat_id!=q.from_user.id:
+        await q.answer("Admin private chat only.",show_alert=True);return
+    await q.answer();action=q.data[len(PREFIX):]
+    if action=="settings":await settings_cmd(update,context)
+    elif action=="enable":await enable_cmd(update,context)
+    elif action=="disable":await disable_cmd(update,context)
+    elif action=="stats":await stats_cmd(update,context)
+    elif action=="history":await admin_history_cmd(update,context)
+    elif action=="rate":
+        context.user_data["cashback_rate_input"]=True;await q.message.reply_text("Kirim 10 (persentase), percentage 10, atau fixed 2000.")
+    elif action in {"minimum","maximum","minbalance","expiry","use"}:
+        context.user_data["cashback_setting_input"]=action;await q.message.reply_text("Kirim nominal rupiah; USE: ON/OFF; EXPIRY dalam hari (0 = tanpa kedaluwarsa).")
+    elif action in {"add","deduct","user"}:
+        context.user_data["cashback_admin_input"]=action;await q.message.reply_text("Kirim USER_ID NOMINAL ALASAN (untuk USER cukup USER_ID).")
+    elif action=="back":
+        await q.edit_message_text("<b>BOT CONFIGURATION</b>",reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("BACK",callback_data="xap:config")]]),parse_mode="HTML")
+async def input_handler(update,context):
+    if not _admin(update) or not _private(update):return
+    raw=(update.effective_message.text or "").strip()
+    if context.user_data.pop("cashback_rate_input",False):
+        context.args=raw.split();await setrate_cmd(update,context);return
+    setting_action=context.user_data.pop("cashback_setting_input",None)
+    if setting_action:
+        try:
+            if setting_action=="use":
+                value=raw.upper()
+                if value not in {"ON","OFF"}:raise ValueError("Gunakan ON atau OFF.")
+                configure("use_enabled",value)
+            else:
+                if not raw.isdigit():raise ValueError("Masukkan bilangan bulat non-negatif.")
+                key={"minimum":"minimum_purchase","maximum":"maximum_per_order","minbalance":"minimum_balance","expiry":"expiry_days"}[setting_action]
+                configure(key,int(raw))
+            await update.effective_message.reply_text("Pengaturan cashback diperbarui.")
+        except ValueError as e:await update.effective_message.reply_text(html.escape(str(e)))
+        return
+    action=context.user_data.pop("cashback_admin_input",None)
+    if action:
+        parts=raw.split(maxsplit=2)
+        try:
+            if action=="user":
+                await update.effective_message.reply_text(f"Saldo user {int(parts[0])}: {_money(balance(int(parts[0])))}")
+            elif len(parts)==3:
+                before,after=manual_change(update.effective_user.id,int(parts[0]),int(parts[1]),"ADMIN_ADD" if action=="add" else "ADMIN_DEDUCT",parts[2])
+                await update.effective_message.reply_text(f"Saldo berubah: {_money(before)} → {_money(after)}.")
+            else:raise ValueError("Format tidak valid.")
+        except (ValueError,TypeError,IndexError) as e:await update.effective_message.reply_text(html.escape(str(e)))
+def panel_keyboard():
+    return InlineKeyboardMarkup([
+    [InlineKeyboardButton("👛 CASHBACK SETTINGS",callback_data=PREFIX+"settings")],
+    [InlineKeyboardButton("🟢 ENABLE CASHBACK",callback_data=PREFIX+"enable"),InlineKeyboardButton("🔴 DISABLE CASHBACK",callback_data=PREFIX+"disable")],
+    [InlineKeyboardButton("📊 SET CASHBACK RATE",callback_data=PREFIX+"rate")],
+    [InlineKeyboardButton("MINIMUM PURCHASE",callback_data=PREFIX+"minimum"),InlineKeyboardButton("MAX CASHBACK",callback_data=PREFIX+"maximum")],
+    [InlineKeyboardButton("MINIMUM BALANCE",callback_data=PREFIX+"minbalance"),InlineKeyboardButton("USE CASHBACK ON/OFF",callback_data=PREFIX+"use")],
+    [InlineKeyboardButton("EXPIRY DAYS (0=OFF)",callback_data=PREFIX+"expiry")],
+    [InlineKeyboardButton("💰 ADD USER CASHBACK",callback_data=PREFIX+"add"),InlineKeyboardButton("➖ DEDUCT USER CASHBACK",callback_data=PREFIX+"deduct")],
+    [InlineKeyboardButton("👤 USER CASHBACK BALANCE",callback_data=PREFIX+"user")],
+    [InlineKeyboardButton("📜 CASHBACK HISTORY",callback_data=PREFIX+"history")],
+    [InlineKeyboardButton("📈 CASHBACK STATISTICS",callback_data=PREFIX+"stats")],
+    [InlineKeyboardButton("🔙 BACK TO BOT CONFIGURATION",callback_data=PREFIX+"back")]])
+async def open_panel(update,context):
+    if _admin(update) and _private(update):await update.effective_message.reply_text("👛 <b>CASHBACK MANAGEMENT</b>",reply_markup=panel_keyboard(),parse_mode="HTML")
+def register(app):
+    init_db()
+    commands={"mycashback":mycashback,"cashback":cashback_info,"cashbackhistory":cashback_history_user,
+    "cashbacksettings":settings_cmd,"cashbackon":enable_cmd,"cashbackoff":disable_cmd,"setcashback":setrate_cmd,
+    "addcashback":add_cmd,"deductcashback":deduct_cmd,"cashbackuser":user_cmd,"cashbackstats":stats_cmd}
+    for name,handler in commands.items():app.add_handler(CommandHandler(name,handler))
+    app.add_handler(CallbackQueryHandler(panel_callback,pattern=r"^xcash:"))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND,input_handler),group=3)
