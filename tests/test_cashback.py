@@ -63,5 +63,41 @@ class CashbackWalletTests(unittest.TestCase):
         self.assertEqual(cashback.balance(7),2500)
 
 
+
+    def test_checkout_reserves_cashback_and_failed_payment_restores_it(self):
+        cashback.configure("enabled","ON")
+        cashback.configure("use_enabled","ON")
+        cashback.manual_change(10,7,5000,"ADMIN_ADD","Seed")
+        product_id=sin_district.add_product("VIP Test","test",25000,"-100123")
+        order=sin_district.create_order(7,{str(product_id):1},cashback_amount=2500)
+        self.assertEqual(order["total"],22500)
+        self.assertEqual(cashback.balance(7),2500)
+        self.assertTrue(sin_district.mark_payment_failed(order["order_ref"],"invoice failed"))
+        self.assertEqual(cashback.balance(7),5000)
+        self.assertEqual(cashback.history(7)[0]["kind"],"REFUND_REVERSAL")
+
+    def test_paid_order_finalizes_used_cashback_and_earns_on_actual_payment(self):
+        cashback.configure("enabled","ON")
+        cashback.configure("rate",10)
+        cashback.manual_change(10,8,5000,"ADMIN_ADD","Seed")
+        product_id=sin_district.add_product("VIP Test","test",25000,"-100123")
+        order=sin_district.create_order(8,{str(product_id):1},cashback_amount=2500)
+        self.assertEqual(order["total"],22500)
+        self.assertTrue(sin_district.mark_paid(order["order_ref"]))
+        self.assertEqual(cashback.balance(8),4750)
+        kinds=[x["kind"] for x in cashback.history(8)]
+        self.assertEqual(kinds[:2],["EARNED","USED"])
+        self.assertEqual(cashback.history(8)[0]["amount"],2250)
+        self.assertTrue(sin_district.mark_paid(order["order_ref"]))
+        self.assertEqual(cashback.balance(8),4750)
+
+    def test_pending_order_never_earns_cashback(self):
+        cashback.configure("enabled","ON")
+        cashback.configure("rate",10)
+        product_id=sin_district.add_product("VIP Test","test",25000,"-100123")
+        order=sin_district.create_order(9,{str(product_id):1})
+        self.assertEqual(cashback.apply_earned(order["order_ref"]),(0,None))
+        self.assertEqual(cashback.balance(9),0)
+
 if __name__=="__main__":
     unittest.main()
