@@ -290,6 +290,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if storage.get_setting("maintenance", "OFF") == "ON" and not is_admin(update):
         await update.effective_message.reply_text("🛠 Bot sedang maintenance. Silakan coba lagi nanti.")
         return
+
+    # Testimonial order deep link: open the existing main menu, not a file-share flow.
+    if context.args and context.args[0] == "order":
+        if not await subscription_gate(update, context):
+            return
+        await send_start_menu(update, context)
+        return
+
     if context.args:
         token = context.args[0]
         if token.startswith("b_"):
