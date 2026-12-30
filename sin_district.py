@@ -1129,21 +1129,18 @@ async def start(update, context):
 
 
 def _listvip_text(products, user=None):
+    """Render only the editable LIST VIP template, not the product catalog.
+
+    Product names, prices, stock and descriptions are presented by the inline
+    keyboard/product detail flow. Keeping them out of this message prevents
+    stale or duplicated catalog text from appearing below custom SET TXT text.
+    """
     import set_txt
     lines = [set_txt.render_text("listvip", user=user or {}), ""]
     if not products:
         lines.append("Belum ada produk aktif.")
     else:
-        for product in products:
-            stock = "Stok unlimited" if product["stock"] == -1 else (
-                "Stok habis" if product["stock"] == 0 else f"Stok {product['stock']}"
-            )
-            description = html.escape((product.get("description") or "").strip())
-            line = f"• <b>{html.escape(product['name'])}</b> — Rp{product['price']:,} ({stock})"
-            if description:
-                line += f"\n  {description}"
-            lines.append(line)
-    lines.extend(["", "Pilih produk untuk melihat foto sampel dan konfirmasi sebelum pembayaran."])
+        lines.append("Pilih produk untuk melihat foto sampel dan konfirmasi sebelum pembayaran.")
     return "\n".join(lines)
 
 
