@@ -922,15 +922,8 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
 
 async def _show_shop_menu_locked(update, context, edit=False):
     """Render the main menu and recover safely from stale Telegram message IDs."""
-    first_name = getattr(update.effective_user, "first_name", None) or "teman"
-    safe_name = html.escape(str(first_name), quote=True)
-    text = (
-        f"Halo, {safe_name} ! ✨\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "ᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "Enjoy ya !!! 💗"
-    )
+    import set_txt
+    text = set_txt.render_text("welcome", user=update.effective_user, bot=context.bot)
     import sin_banners
     markup = _main_keyboard()
     chat_id = update.effective_chat.id
@@ -1061,7 +1054,8 @@ async def start(update, context):
 
 
 def _listvip_text(products):
-    lines = ["<b>LIST VIP — KATALOG PRODUK</b>", ""]
+    import set_txt
+    lines = [set_txt.render_text("listvip", user=user or {}), ""]
     if not products:
         lines.append("Belum ada produk aktif.")
     else:
@@ -1081,11 +1075,11 @@ def _listvip_text(products):
 async def _render_listvip(query, user_id, context=None):
     products = _catalog_products()
     if context is None:
-        await _edit_message(query, _listvip_text(products), _listvip_keyboard(products))
+        await _edit_message(query, _listvip_text(products, db.get_user(user_id)), _listvip_keyboard(products))
     else:
         import sin_banners
         await sin_banners.render_page(SimpleNamespace(callback_query=query), context, "listvip",
-                                      _listvip_text(products), _listvip_keyboard(products), edit=True)
+                                      _listvip_text(products, db.get_user(user_id)), _listvip_keyboard(products), edit=True)
 
 
 async def _render_bulk(query, user_id, context=None):
@@ -1448,7 +1442,9 @@ async def callback(update, context):
                 [InlineKeyboardButton("HUBUNGI ADMIN", url="https://t.me/sinserviceorder", style="danger")],
                 [_button("KEMBALI", "district:menu", "danger")],
             ])
-            await _edit_message(q, "HELP / CUSTOMER SERVICE\nHubungi admin jika mengalami masalah katalog, checkout, pembayaran, atau pengiriman akses.", kb, parse_mode=None)
+            import set_txt
+            help_text = set_txt.render_text("help", user=q.from_user, bot=context.bot)
+            await _edit_message(q, help_text, kb, parse_mode=ParseMode.HTML)
         elif action == "track" and len(parts) == 3:
             order = get_order(parts[2], q.from_user.id)
             if not order:
