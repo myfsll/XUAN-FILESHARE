@@ -20,6 +20,23 @@ class CashbackWalletTests(unittest.TestCase):
         db.DB_PATH=self.old
         self.temp.cleanup()
 
+    def test_kipay_amount_validation_enforces_gateway_limits(self):
+        self.assertEqual(sin_district._validate_kipay_amount(1000), 1000)
+        self.assertEqual(sin_district._validate_kipay_amount(100_000_000), 100_000_000)
+        for amount in (0, 999, 100_000_001):
+            with self.assertRaises(Exception):
+                sin_district._validate_kipay_amount(amount)
+
+    def test_cashback_checkout_keeps_kipay_minimum(self):
+        cashback.configure("enabled", "ON")
+        cashback.configure("use_enabled", "ON")
+        cashback.manual_change(10, 70, 5000, "ADMIN_ADD", "Seed")
+        product_id = sin_district.add_product("VIP Minimum", "test", 1500, "-100123")
+        # A wallet larger than the product price must not reduce the invoice below Rp1,000.
+        order = sin_district.create_order(70, {str(product_id): 1}, cashback_amount=500)
+        self.assertEqual(order["total"], 1000)
+        self.assertEqual(cashback.balance(70), 4500)
+
     def test_wallet_persists_and_manual_add_deduct_is_audited(self):
         before,after=cashback.manual_change(10,123,5000,"ADMIN_ADD","Bonus")
         self.assertEqual((before,after),(0,5000))
