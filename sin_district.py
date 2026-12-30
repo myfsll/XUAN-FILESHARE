@@ -451,7 +451,6 @@ def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expecte
                 raise ValueError("Cashback tidak boleh melebihi total tagihan; minimal pembayaran gateway harus lebih dari Rp0.")
         if cashback_amount:
             import cashback as cashback_service
-            cashback_service.init_db()
             if cashback_service.setting("enabled") != "ON" or cashback_service.setting("use_enabled") != "ON":
                 raise ValueError("Penggunaan cashback sedang tidak aktif.")
             wallet = conn.execute("SELECT balance FROM cashback_wallets WHERE user_id=?", (int(user_id),)).fetchone()
@@ -1709,6 +1708,11 @@ async def deliver_paid_order(application, order_ref):
     order = get_order(order_ref)
     if not order or order["status"] not in {"preparing", "delivery_failed"}:
         return
+    try:
+        import cashback
+        await cashback.notify_order(application, order_ref)
+    except Exception:
+        logger.exception("Cashback notification dispatch failed for %s", order_ref)
     if not _claim_delivery(order_ref):
         logger.info("Delivery already claimed or order is not payable: %s", order_ref)
         return
