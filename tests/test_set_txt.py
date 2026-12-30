@@ -1,0 +1,72 @@
+import os
+import tempfile
+import unittest
+
+import sin_fileshare_db as db
+import set_txt
+
+
+class SetTxtTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_path = db.DB_PATH
+        db.DB_PATH = os.path.join(self.temp.name, "set-txt.sqlite3")
+        db.init_db()
+
+    def tearDown(self):
+        db.DB_PATH = self.old_path
+        self.temp.cleanup()
+
+    def test_text_persists_and_reset_restores_default(self):
+        value = "<b>Halo</b> ✨\\nBaris kedua"
+        set_txt.validate_text(value)
+        set_txt.set_text("welcome", value)
+        self.assertEqual(set_txt.get_text("welcome"), value)
+        # A new DB connection reads the persisted value, not process-only state.
+        self.assertEqual(db.get_setting("txt_welcome"), value)
+        set_txt.reset_text("welcome")
+        self.assertEqual(set_txt.get_text("welcome"), set_txt.DEFAULTS["welcome"])
+
+    def test_reset_all_restores_every_default(self):
+        for key in set_txt.DEFAULTS:
+            set_txt.set_text(key, "custom")
+        set_txt.reset_all()
+        for key, value in set_txt.DEFAULTS.items():
+            self.assertEqual(set_txt.get_text(key), value)
+
+    def test_multiline_emoji_html_validation(self):
+        value = "<b>Halo ✨</b>\\n<i>Baris kedua</i>"
+        self.assertEqual(set_txt.validate_text(value), value)
+
+    def test_empty_and_malformed_html_rejected(self):
+        with self.assertRaises(ValueError):
+            set_txt.validate_text("   ")
+        with self.assertRaises(ValueError):
+            set_txt.validate_text("<b>belum ditutup")
+
+    def test_user_placeholders_are_escaped_and_mention_is_clickable(self):
+        original = set_txt.get_text("welcome")
+        try:
+            set_txt.set_text("welcome", "{NAME}|{USERNAME}|{MENTION}|{ID}")
+            rendered = set_txt.render_text("welcome", {
+                "id": 12345, "first_name": "<Ayu>", "last_name": "Test", "username": None
+            })
+            self.assertIn("&lt;Ayu&gt; Test", rendered)
+            self.assertIn("Tidak tersedia", rendered)
+            self.assertIn('href="tg://user?id=12345"', rendered)
+            self.assertNotIn("{NAME}", rendered)
+        finally:
+            set_txt.set_text("welcome", original)
+
+    def test_contextless_transaction_placeholders_have_fallback(self):
+        original = set_txt.get_text("order")
+        try:
+            set_txt.set_text("order", "{ORDER_ID}|{PRODUCT_NAME}|{PRICE}|{STATUS}")
+            rendered = set_txt.render_text("order", {"id": 7, "first_name": "A"})
+            self.assertEqual(rendered, "Tidak tersedia|Tidak tersedia|Tidak tersedia|Tidak tersedia")
+        finally:
+            set_txt.set_text("order", original)
+
+
+if __name__ == "__main__":
+    unittest.main()
