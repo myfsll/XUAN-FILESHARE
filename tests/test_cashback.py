@@ -114,6 +114,7 @@ class CashbackWalletTests(unittest.TestCase):
         cashback.manual_change(10,12,4000,"ADMIN_ADD","Seed")
         product_id=sin_district.add_product("VIP Test","test",20000,"-100123")
         order=sin_district.create_order(12,{str(product_id):1},cashback_amount=1500)
+        sin_district._set_order_status(order["order_ref"],"awaiting_payment","Test invoice created")
         self.assertEqual(cashback.balance(12),2500)
         self.assertTrue(sin_district.mark_expired(order["order_ref"]))
         self.assertEqual(cashback.balance(12),4000)
