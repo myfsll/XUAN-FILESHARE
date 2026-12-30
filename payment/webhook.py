@@ -162,6 +162,14 @@ async def webhook_handler(request):
 async def start_webhook_server(application):
     global _runner, _application, _testimonial_retry_task
     _application = application
+    # Retry durable testimonial failures even when the optional HTTP webhook
+    # listener is disabled; payment refresh/callback paths can still confirm PAID.
+    if _testimonial_retry_task is None or _testimonial_retry_task.done():
+        _testimonial_retry_task = asyncio.create_task(
+            _testimonial_retry_loop(application),
+            name="sin-district-testimonial-retry",
+        )
+        logger.info("[TESTIMONIAL] Automatic retry worker started")
     api_key = os.getenv("KIPAY_API_KEY", "").strip()
     secret = os.getenv("KIPAY_WEBHOOK_SECRET", "").strip()
     if not api_key or not secret:
@@ -175,11 +183,6 @@ async def start_webhook_server(application):
     port = int(os.getenv("KIPAY_WEBHOOK_PORT", "8080"))
     site = web.TCPSite(_runner, host, port)
     await site.start()
-    if _testimonial_retry_task is None or _testimonial_retry_task.done():
-        _testimonial_retry_task = asyncio.create_task(
-            _testimonial_retry_loop(application),
-            name="sin-district-testimonial-retry",
-        )
     logger.info("KiPay webhook listening on %s:%s/kipay/webhook", host, port)
 
 
