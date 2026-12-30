@@ -126,7 +126,7 @@ async def open_panel(update, context):
 async def _render(query, context, action):
     if action in {"home", "dashboard"}:
         await query.edit_message_text(
-            "<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\\nPilih salah satu dari enam modul utama.",
+            "<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\nPilih salah satu dari enam modul utama.",
             reply_markup=_main_keyboard(), parse_mode="HTML")
         return
     if action == "close":
@@ -142,7 +142,7 @@ async def _render(query, context, action):
             "config": "BOT CONFIGURATION",
         }
         await query.edit_message_text(
-            "<b>" + titles[action] + "</b>\\nPilih pengaturan atau tindakan:",
+            "<b>" + titles[action] + "</b>\nPilih pengaturan atau tindakan:",
             reply_markup=_section_keyboard(action), parse_mode="HTML")
         return
     if action == "products_legacy":
@@ -212,7 +212,7 @@ async def _render(query, context, action):
         return
     if action == "order_list":
         await query.edit_message_text(
-            "ORDER RECORDS\\nRiwayat order dikelola oleh modul district/order yang sudah ada. Status pembayaran tetap dikonfirmasi oleh gateway; tidak tersedia perubahan status manual.",
+            "ORDER RECORDS\nRiwayat order dikelola oleh modul district/order yang sudah ada. Status pembayaran tetap dikonfirmasi oleh gateway; tidak tersedia perubahan status manual.",
             reply_markup=_back())
         return
     if action == "broadcast_history":
@@ -220,11 +220,11 @@ async def _render(query, context, action):
             rows = conn.execute(
                 "SELECT id,started_at,total,success,failed,status FROM broadcast_runs ORDER BY id DESC LIMIT 10"
             ).fetchall()
-        body = "\\n".join(
+        body = "\n".join(
             f"#{r['id']} | {r['status']} | total {r['total']} | sukses {r['success']} | gagal {r['failed']} | {r['started_at']}"
             for r in rows
         ) or "Belum ada riwayat broadcast."
-        await query.edit_message_text("<b>BROADCAST HISTORY</b>\\n" + body, reply_markup=_back(), parse_mode="HTML")
+        await query.edit_message_text("<b>BROADCAST HISTORY</b>\n" + body, reply_markup=_back(), parse_mode="HTML")
         return
     if action == "testimonial":
         await query.edit_message_text("Testimonial: modul payment/testimonials.py mengelola pengiriman. Pengaturan channel/log dapat diperiksa melalui konfigurasi environment dan database settings. Tidak ada tindakan manual untuk memalsukan status pembayaran.", reply_markup=_back())
