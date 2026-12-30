@@ -77,29 +77,29 @@ def build_testimonial(order, payment, user):
     if not items:
         raise ValueError("Order tidak memiliki item produk.")
 
-    product_lines = "\\n".join(
+    product_lines = "\n".join(
         f"• {html.escape(str(item['product_name']))}"
         + (f" × {int(item.get('quantity') or 1)}" if int(item.get("quantity") or 1) > 1 else "")
         for item in items
     )
     total_quantity = sum(int(item.get("quantity") or 1) for item in items)
     receipt_lines = (
-        f"Produk         : {product_lines}\\n"
-        f"Jumlah Produk  : {total_quantity}\\n"
-        f"Order ID       : {html.escape(str(order['order_ref']))}\\n"
-        f"Total          : {_rupiah(payment['amount'])}\\n"
+        f"Produk         : {product_lines}\n"
+        f"Jumlah Produk  : {total_quantity}\n"
+        f"Order ID       : {html.escape(str(order['order_ref']))}\n"
+        f"Total          : {_rupiah(payment['amount'])}\n"
         "Metode         : QRIS"
     )
     return (
-        "<b>TESTIMONI ORDER SIN DISTRICT</b>\\n"
-        "🟩 <b>Pembayaran diterima</b>\\n"
-        "📝 <b>Detail Pembayaran</b>\\n"
-        "<pre>" + receipt_lines + "</pre>\\n"
-        "━━━━━━━━━━━━━━━━━━━━\\n"
-        "Terima kasih sudah order layanan\\n"
-        "<b>SIN DISTRICT.</b>\\n\\n"
-        "👋 <b>Pengen Order Cepat?</b>\\n"
-        "<b>Mudah? Transaksi Otomatis?</b>\\n"
+        "<b>TESTIMONI ORDER SIN DISTRICT</b>\n"
+        "🟩 <b>Pembayaran diterima</b>\n"
+        "📝 <b>Detail Pembayaran</b>\n"
+        "<pre>" + receipt_lines + "</pre>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Terima kasih sudah order layanan\n"
+        "<b>SIN DISTRICT.</b>\n\n"
+        "👋 <b>Pengen Order Cepat?</b>\n"
+        "<b>Mudah? Transaksi Otomatis?</b>\n"
         "<b>Silakan Klik Tombol Di Bawah 👇</b>"
     )
 
