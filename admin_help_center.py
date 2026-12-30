@@ -226,11 +226,11 @@ async def _edit_or_send(query, text, markup):
 async def admin_help(update, context):
     if not _admin(update):
         await update.effective_message.reply_text(
-            "👛 <b>XUAN CASHBACK WALLET</b>\n"
-            "/mycashback — Melihat saldo cashback.\n"
-            "/cashback — Informasi program cashback.\n"
-            "/cashbackhistory — Melihat riwayat cashback.\n\n"
-            "Dapatkan cashback dari setiap transaksi VIP yang memenuhi syarat dan gunakan saldo virtualmu untuk mendapatkan potongan harga pada pembelian berikutnya.",
+            "⛔ Command /help dan Help Center hanya tersedia untuk admin.\\n\\n"
+            "👛 <b>XUAN CASHBACK WALLET</b>\\n"
+            "/mycashback — Melihat saldo cashback.\\n"
+            "/cashback — Informasi program cashback.\\n"
+            "/cashbackhistory — Melihat riwayat cashback.",
             parse_mode=ParseMode.HTML)
         return
     # Never expose the admin command catalogue in a group or supergroup.
