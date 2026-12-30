@@ -63,8 +63,14 @@ def _qris_status_caption(order):
         activity_default = "Menunggu konfirmasi pembayaran dari sistem."
 
     events = order.get("events") or []
+    event_status = (
+        "paid" if status in {"paid", "preparing", "delivering", "delivery_failed", "completed"}
+        else "expired" if status == "expired"
+        else "payment_failed" if status in {"payment_failed", "cancelled"}
+        else "awaiting_payment"
+    )
     relevant = next((event for event in reversed(events)
-                     if str(event.get("status") or "").lower() == status), None)
+                     if str(event.get("status") or "").lower() == event_status), None)
     activity = str((relevant or {}).get("note") or activity_default)
     timestamp = str((relevant or {}).get("created_at") or "")
     activity_text = html.escape(activity)
