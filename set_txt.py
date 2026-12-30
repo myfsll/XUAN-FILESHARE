@@ -99,6 +99,8 @@ def validate_text(value):
         raise ValueError("Teks tidak boleh kosong.")
     if len(value.encode("utf-16-le")) // 2 > MAX_TEXT:
         raise ValueError("Teks melebihi batas Telegram 4096 karakter UTF-16.")
+    if re.search(r"<(?!/?(?:b|strong|i|em|u|s|del|code|pre|a|blockquote|tg-spoiler)(?:\\s|>|/))", value, re.I):
+        raise ValueError("Karakter < harus ditulis sebagai &lt; atau merupakan tag HTML Telegram yang valid.")
     parser = _HTMLValidator()
     try:
         parser.feed(value)
@@ -124,7 +126,14 @@ def render_text(key, user=None, bot=None, context=None):
     full = (first + (" " + last if last else "")).strip()
     user_id = attr("id") or attr("user_id")
     bot_name = getattr(bot, "first_name", None) or "Xuan File Share"
-    bot_username = getattr(bot, "username", None) or "Tidak tersedia"
+    bot_username = getattr(bot, "username", None)
+    if not bot_username:
+        try:
+            import bot as bot_config
+            bot_username = bot_config.BOT_USERNAME
+        except Exception:
+            bot_username = None
+    bot_username = str(bot_username or "Tidak tersedia").lstrip("@")
     now = datetime.now(ZoneInfo("Asia/Jakarta"))
     values = {
         "NAME": full, "FIRST_NAME": first, "LAST_NAME": last or "Tidak tersedia",
