@@ -29,7 +29,7 @@ DEFAULTS = {
     "pending": "⏳ <b>PEMBAYARAN PENDING</b>\nOrder: {ORDER_ID}\nStatus: {STATUS}",
     "failed": "❌ <b>PEMBAYARAN GAGAL</b>\nOrder: {ORDER_ID}\nStatus: {STATUS}",
     "testi": "⭐ <b>TESTIMONIAL</b>\nTerima kasih telah order di Xuan File Share!",
-    "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\n[Tulis pesan broadcast di sini]",
+    "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\n{MESSAGE}",
 }
 LABELS = {
     "welcome":"WELCOME TEXT", "listvip":"LIST VIP TEXT", "help":"HELP TEXT",
@@ -135,9 +135,10 @@ def render_text(key, user=None, bot=None, context=None):
         "DATETIME": now.strftime("%d-%m-%Y %H:%M:%S"),
         "ORDER_ID": "Tidak tersedia", "PRODUCT_NAME": "Tidak tersedia",
         "PRICE": "Tidak tersedia", "STATUS": "Tidak tersedia",
+        "MESSAGE": "",
     }
     if context:
-        for tag in ("ORDER_ID","PRODUCT_NAME","PRICE","STATUS"):
+        for tag in ("ORDER_ID","PRODUCT_NAME","PRICE","STATUS","MESSAGE"):
             value = context.get(tag.lower())
             if value is not None:
                 values[tag] = str(value)
@@ -191,6 +192,12 @@ async def list_command(update, context):
         return
     lines = [f"• {LABELS[k]} — {'CUSTOM' if get_text(k) != DEFAULTS[k] else 'DEFAULT'}" for k in DEFAULTS]
     await update.effective_message.reply_text("📝 <b>SET TXT MANAGEMENT</b>\n" + "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_kb([[("OPEN SET TXT","menu")]]))
+
+async def about_command(update, context):
+    await update.effective_message.reply_text(
+        render_text("about", user=update.effective_user, bot=context.bot),
+        parse_mode=ParseMode.HTML,
+    )
 
 async def cancel_command(update, context):
     if context.user_data.pop(SESSION_KEY, None):
@@ -269,6 +276,7 @@ def register(application):
         application.add_handler(CommandHandler(command, _reset_command))
     application.add_handler(CommandHandler("resetalltxt", reset_all_command))
     application.add_handler(CommandHandler("settxt", list_command))
+    application.add_handler(CommandHandler("about", about_command))
     application.add_handler(CommandHandler("cancel", cancel_command))
     application.add_handler(CallbackQueryHandler(callback, pattern=r"^settxt:"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input))
