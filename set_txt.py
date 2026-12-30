@@ -18,7 +18,7 @@ PREFIX = "settxt:"
 MAX_TEXT = 4096
 
 DEFAULTS = {
-    "welcome": "Halo, {FIRST_NAME}! ✨\n━━━━━━━━━━━━━━━━━━━━\nSilakan lanjut ke menu untuk melihat katalog VIP 🛍️\n━━━━━━━━━━━━━━━━━━━━\nEnjoy ya! 💗",
+    "welcome": "Halo, {FIRST_NAME} ! ✨\n━━━━━━━━━━━━━━━━━━━━\nSilakan lanjut ke menu untuk melihat katalog VIP 🛍️\n━━━━━━━━━━━━━━━━━━━━\nEnjoy ya! 💗",
     "listvip": "🛍️ <b>LIST VIP</b>\nPilih produk yang ingin kamu pesan.",
     "help": "ℹ️ <b>HELP CENTER</b>\nGunakan menu bot untuk melihat layanan yang tersedia.",
     "about": "✨ <b>ABOUT XUAN FILE SHARE</b>\nLayanan digital Xuan File Share.",
@@ -121,6 +121,7 @@ def render_text(key, user=None, bot=None, context=None):
     last = str(attr("last_name") or "")
     username = str(attr("username") or "").lstrip("@") or "Tidak tersedia"
     full = (first + (" " + last if last else "")).strip()
+    user_id = attr("id") or attr("user_id")
     bot_name = getattr(bot, "first_name", None) or "Xuan File Share"
     bot_username = getattr(bot, "username", None) or "Tidak tersedia"
     now = datetime.now(ZoneInfo("Asia/Jakarta"))
