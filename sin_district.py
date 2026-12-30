@@ -1244,7 +1244,7 @@ async def _checkout_listvip(query, context, product_id, session_token):
         )
         set_order_messages(order["order_ref"], query.message.chat_id, qris_message_id=qris_message.message_id)
         import set_txt
-        payment_text = set_txt.render_text("payment", user=update.effective_user, bot=context.bot, context={
+        payment_text = set_txt.render_text("payment", user=query.from_user, bot=context.bot, context={
             "order_id": order["order_ref"], "product_name": "LIST VIP",
             "price": f"Rp{int(order['total']):,}", "status": "PENDING",
         })
@@ -1346,7 +1346,7 @@ async def _checkout(query, context, mode="bulk"):
         set_order_messages(order["order_ref"], query.message.chat_id,
                            qris_message_id=qris_message.message_id)
         import set_txt
-        payment_text = set_txt.render_text("payment", user=update.effective_user, bot=context.bot, context={
+        payment_text = set_txt.render_text("payment", user=query.from_user, bot=context.bot, context={
             "order_id": order["order_ref"], "product_name": "LIST VIP",
             "price": f"Rp{int(order['total']):,}", "status": "PENDING",
         })
