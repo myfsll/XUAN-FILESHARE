@@ -395,13 +395,19 @@ async def broadcast_confirm(update, context):
             cancelled = True
             break
         try:
-            await context.bot.send_message(uid, payload)
+            import set_txt
+            recipient = db.get_user(uid) or {}
+            personalized = set_txt.render_text(
+                "broadcast", user=recipient, bot=context.bot,
+                context={"message": payload},
+            )
+            await context.bot.send_message(uid, personalized, parse_mode=ParseMode.HTML)
             ok += 1
             with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='sent' WHERE run_id=? AND user_id=?", (run_id,uid))
         except RetryAfter as wait:
             await asyncio.sleep(float(wait.retry_after) + 1)
             try:
-                await context.bot.send_message(uid, payload)
+                await context.bot.send_message(uid, personalized, parse_mode=ParseMode.HTML)
                 ok += 1
                 with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='sent' WHERE run_id=? AND user_id=?", (run_id,uid))
             except TelegramError:
