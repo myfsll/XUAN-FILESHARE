@@ -80,7 +80,8 @@ def calculate_earned(base):
     if base<int(setting("minimum_purchase")):return 0
     amount=int(setting("fixed")) if setting("kind")=="FIXED" else base*int(setting("rate"))//100
     cap=int(setting("maximum_per_order"))
-    amount=min(amount,base)\n    return max(0,min(amount,cap) if cap>0 else amount)
+    amount=min(amount,base)
+    return max(0,min(amount,cap) if cap>0 else amount)
 def apply_earned(order_id):
     """Award only for an already verified paid order, exactly once per order_ref."""
     init_db()
