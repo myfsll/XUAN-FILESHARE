@@ -142,9 +142,9 @@ async def notify_order(application,order_id):
                 continue
         current=balance(order["user_id"])
         if kind=="EARNED":
-            message=f"🎉 SELAMAT! CASHBACK BERHASIL DITAMBAHKAN\\n\\n👛 Cashback diperoleh: {_money(amount)}\\n💰 Saldo sekarang: {_money(current)}\\n\\nTerima kasih telah berbelanja di XUAN FILE SHARE!"
+            message=f"🎉 SELAMAT! CASHBACK BERHASIL DITAMBAHKAN\n\n👛 Cashback diperoleh: {_money(amount)}\n💰 Saldo sekarang: {_money(current)}\n\nTerima kasih telah berbelanja di XUAN FILE SHARE!"
         else:
-            message=f"👛 CASHBACK USED!\\n\\nPotongan cashback: {_money(amount)}.\\nSisa saldo: {_money(current)}."
+            message=f"👛 CASHBACK USED!\n\nPotongan cashback: {_money(amount)}.\nSisa saldo: {_money(current)}."
         try:
             await application.bot.send_message(order["user_id"],message)
             status="SENT"
@@ -200,7 +200,7 @@ async def add_cmd(update,context):
         reason=" ".join(context.args[2:]) or "Manual cashback addition by admin"
         _,after=manual_change(update.effective_user.id,uid,amount,"ADMIN_ADD",reason)
         await update.effective_message.reply_text(f"Cashback ditambahkan. Saldo sekarang {_money(after)}.")
-        try:await context.bot.send_message(uid,f"🎉 CASHBACK RECEIVED!\\nKamu mendapatkan cashback {_money(amount)}.\\nSaldo wallet sekarang: {_money(after)}.")
+        try:await context.bot.send_message(uid,f"🎉 CASHBACK RECEIVED!\nKamu mendapatkan cashback {_money(amount)}.\nSaldo wallet sekarang: {_money(after)}.")
         except Exception:log.info("Could not notify cashback recipient",exc_info=True)
     except (ValueError,TypeError) as e:await update.effective_message.reply_text(html.escape(str(e)))
 async def deduct_cmd(update,context):
