@@ -19,11 +19,12 @@ CHANNEL_SETTING = "district_testimonial_channel_id"
 
 
 def configured_channel_id():
-    """Resolve the persisted destination first, then the CH_TESTIMONIAL env var."""
+    """Prefer deployment configuration; retain the admin-set DB value as fallback."""
+    environment_value = os.getenv("CH_TESTIMONIAL", "").strip()
+    if environment_value:
+        return environment_value
     configured = db.get_setting(CHANNEL_SETTING)
-    if configured is not None and str(configured).strip():
-        return str(configured).strip()
-    return os.getenv("CH_TESTIMONIAL", "").strip()
+    return str(configured).strip() if configured is not None else ""
 
 
 JAKARTA = ZoneInfo("Asia/Jakarta")
@@ -114,6 +115,7 @@ async def publish_testimonial(application, order_ref):
         return False
     if order["status"] in {"cancelled", "expired", "payment_failed", "creating_payment", "awaiting_payment"}:
         return False
+    logger.info("[TESTIMONIAL] Preparing testimonial order_ref=%s", order_ref)
     channel_id = configured_channel_id()
     if not channel_id:
         with db.connection() as conn:
@@ -131,6 +133,23 @@ async def publish_testimonial(application, order_ref):
             )
         return False
 
+    if not channel_id.lstrip("-").isdigit():
+        error = "CH_TESTIMONIAL harus berupa numeric Telegram channel ID"
+        logger.error("[TESTIMONIAL] Invalid target channel configuration order_ref=%s", order_ref)
+        with db.connection() as conn:
+            conn.execute(
+                """INSERT INTO district_testimonial_publications(order_ref,status,channel_id,last_error)
+                   VALUES(?,'FAILED',?,?)
+                   ON CONFLICT(order_ref) DO UPDATE SET status='FAILED',
+                     channel_id=excluded.channel_id,last_error=excluded.last_error,
+                     updated_at=CURRENT_TIMESTAMP
+                   WHERE district_testimonial_publications.telegram_message_id IS NULL""",
+                (str(order_ref), str(channel_id), error),
+            )
+        return False
+
+    logger.info("[TESTIMONIAL] Target channel configured order_ref=%s channel_id=%s",
+                order_ref, channel_id)
     with db.connection() as conn:
         conn.execute(
             """INSERT OR IGNORE INTO district_testimonial_publications(order_ref,status,channel_id)
@@ -156,7 +175,7 @@ async def publish_testimonial(application, order_ref):
         if not claimed:
             return False
 
-    logger.info("Publishing testimonial order_ref=%s channel_id=%s", order_ref, channel_id)
+    logger.info("[TESTIMONIAL] Sending message order_ref=%s channel_id=%s", order_ref, channel_id)
     try:
         user = db.get_user(order["user_id"]) or {}
         message = build_testimonial(order, payment, user)
@@ -187,7 +206,8 @@ async def publish_testimonial(application, order_ref):
                    WHERE order_ref=? AND status='SENDING'""",
                 (str(exc)[:1000], str(order_ref)),
             )
-        logger.exception("Ambiguous Telegram result for testimonial %s", order_ref)
+        logger.exception("[TESTIMONIAL] Delivery result ambiguous order_ref=%s channel_id=%s",
+                         order_ref, channel_id)
         await _notify_admins(
             application,
             f"⚠️ Status publikasi testimoni {order_ref} tidak pasti karena gangguan jaringan. Periksa channel terlebih dahulu; jangan retry sebelum memastikan pesan belum terkirim.",
@@ -201,11 +221,13 @@ async def publish_testimonial(application, order_ref):
                    WHERE order_ref=? AND status='SENDING'""",
                 (str(exc)[:1000], str(order_ref)),
             )
-        logger.exception("Testimonial publication failed for order_ref=%s channel_id=%s", order_ref, channel_id)
+        logger.exception("[TESTIMONIAL] Delivery failed order_ref=%s channel_id=%s error=%s",
+                         order_ref, channel_id, exc)
         await _notify_admins(application, f"⚠️ Testimoni SIN DISTRICT gagal dipublikasikan untuk order {order_ref}. Gunakan /retrytestimoni {order_ref}.")
         return False
 
-    logger.info("Testimonial published order_ref=%s channel_id=%s message_id=%s", order_ref, channel_id, sent.message_id)
+    logger.info("[TESTIMONIAL] Message successfully delivered order_ref=%s channel_id=%s message_id=%s",
+                order_ref, channel_id, sent.message_id)
     with db.connection() as conn:
         conn.execute(
             """UPDATE district_testimonial_publications
@@ -394,7 +416,7 @@ def register(app):
 
 
 def list_retryable_publications(limit=20):
-    if not db.get_setting(CHANNEL_SETTING):
+    if not configured_channel_id():
         return []
     with db.connection() as conn:
         return [

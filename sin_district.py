@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from telegram import InlineKeyboardMarkup
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
-from telegram.error import TelegramError
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import CommandHandler, CallbackQueryHandler
 
 import sin_fileshare_db as db
@@ -788,6 +788,10 @@ def _bulk_keyboard(products, selected):
     ])
     return build_single_column_keyboard(buttons)
 
+def _message_not_modified(exc):
+    return isinstance(exc, BadRequest) and "message is not modified" in str(exc).lower()
+
+
 async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTML):
     message = query.message
     try:
@@ -800,10 +804,17 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
                 caption=text, reply_markup=reply_markup, parse_mode=parse_mode
             )
         raise TelegramError("Target menu message has neither text nor caption")
-    except TelegramError as exc:
-        if "message is not modified" in str(exc).lower():
-            logger.debug("SIN DISTRICT menu is already up to date (message_id=%s)", message.message_id)
+    except BadRequest as exc:
+        if _message_not_modified(exc):
+            logger.info("[CALLBACK] Message not modified, safely ignored chat_id=%s message_id=%s",
+                        message.chat_id, message.message_id)
             return message
+        logger.exception(
+            "SIN DISTRICT menu edit rejected by Telegram chat_id=%s message_id=%s error=%s",
+            message.chat_id, message.message_id, exc,
+        )
+        raise
+    except TelegramError as exc:
         logger.exception(
             "SIN DISTRICT menu edit failed; sending replacement chat_id=%s message_id=%s error=%s",
             message.chat_id, message.message_id, exc,
@@ -867,8 +878,10 @@ async def _show_shop_menu_locked(update, context, edit=False):
             logger.info("MAIN_MENU_SEND_SUCCESS mode=edit user_id=%s chat_id=%s message_id=%s", user_id, chat_id, message_id)
             logger.info("MAIN_MENU_MESSAGE_ID_SAVED user_id=%s chat_id=%s message_id=%s", user_id, chat_id, message_id)
             return rendered
-        except TelegramError as exc:
-            if "message is not modified" in str(exc).lower():
+        except BadRequest as exc:
+            if _message_not_modified(exc):
+                logger.info("[CALLBACK] Message not modified, safely ignored user_id=%s chat_id=%s message_id=%s",
+                            user_id, chat_id, previous["message_id"])
                 logger.info("MAIN_MENU_SEND_SUCCESS mode=unchanged user_id=%s chat_id=%s message_id=%s", user_id, chat_id, previous["message_id"])
                 logger.info("SIN DISTRICT menu already current user_id=%s chat_id=%s message_id=%s",
                             user_id, chat_id, previous["message_id"])
@@ -1358,13 +1371,21 @@ async def callback(update, context):
             ])
             if (q.message.photo and order.get("qris_message_id") == q.message.message_id
                     and order.get("payment_message_id")):
-                await context.bot.edit_message_text(
-                    chat_id=order["qris_chat_id"],
-                    message_id=order["payment_message_id"],
-                    text=format_order(order),
-                    reply_markup=kb,
-                    parse_mode=ParseMode.HTML,
-                )
+                try:
+                    await context.bot.edit_message_text(
+                        chat_id=order["qris_chat_id"],
+                        message_id=order["payment_message_id"],
+                        text=format_order(order),
+                        reply_markup=kb,
+                        parse_mode=ParseMode.HTML,
+                    )
+                except BadRequest as exc:
+                    if _message_not_modified(exc):
+                        logger.info("[CALLBACK] Message not modified, safely ignored chat_id=%s message_id=%s",
+                                    order["qris_chat_id"], order["payment_message_id"])
+                    else:
+                        logger.exception("[CALLBACK] Order status message edit failed order_ref=%s", parts[2])
+                        raise
             else:
                 await _edit_message(q, format_order(order), kb)
         elif action == "cancel" and len(parts) == 3:

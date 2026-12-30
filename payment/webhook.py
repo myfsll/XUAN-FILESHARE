@@ -99,6 +99,7 @@ async def webhook_handler(request):
         logger.warning("KiPay webhook references unknown transaction %s", trx_id)
         return web.json_response({"ok": True, "ignored": True})
 
+    logger.info("[PAYMENT] Payment verification started trx_id=%s order_ref=%s", trx_id, local_order["order_ref"])
     try:
         latest = _status_payload(await get_gateway().get_transaction(trx_id))
     except KipayError:
@@ -122,6 +123,9 @@ async def webhook_handler(request):
 
     latest["event"] = event
     changed = store.update_payment_status(trx_id, latest, delivery_id=delivery_id)
+    if verified_status == "paid":
+        logger.info("[PAYMENT] Payment successfully confirmed trx_id=%s order_ref=%s changed=%s",
+                    trx_id, local_order["order_ref"], changed)
     if verified_status in {"paid", "expired"}:
         try:
             import sin_district

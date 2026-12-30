@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from telegram.error import TimedOut
+from telegram.error import BadRequest, TimedOut
 
 import sin_fileshare_db as db
 import sin_district
@@ -216,6 +216,58 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             testimonials.get_publication(order["order_ref"])["channel_id"], self.channel_id
         )
+
+
+    async def test_environment_channel_takes_precedence_and_retry_worker_sees_it(self):
+        order = self._paid_order()
+        db.set_setting(testimonials.CHANNEL_SETTING, "-1001111111111")
+        send = AsyncMock(side_effect=[
+            RuntimeError("temporary Telegram failure"),
+            SimpleNamespace(message_id=803),
+        ])
+        app = self._application(send)
+        with patch.dict(os.environ, {"CH_TESTIMONIAL": self.channel_id}):
+            self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
+            with db.connection() as conn:
+                conn.execute(
+                    "UPDATE district_testimonial_publications SET updated_at=datetime('now','-2 minutes') WHERE order_ref=?",
+                    (order["order_ref"],),
+                )
+            self.assertEqual(
+                [row["order_ref"] for row in testimonials.list_retryable_publications()],
+                [order["order_ref"]],
+            )
+            self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
+        self.assertEqual(send.await_args.kwargs["chat_id"], self.channel_id)
+
+    async def test_invalid_channel_id_is_logged_and_not_sent(self):
+        order = self._paid_order()
+        db.set_setting(testimonials.CHANNEL_SETTING, "not-a-channel")
+        send = AsyncMock()
+        self.assertFalse(await testimonials.publish_testimonial(
+            self._application(send), order["order_ref"]
+        ))
+        send.assert_not_awaited()
+        publication = testimonials.get_publication(order["order_ref"])
+        self.assertEqual(publication["status"], "FAILED")
+        self.assertIn("numeric Telegram channel ID", publication["last_error"])
+
+    async def test_callback_ignores_only_message_not_modified_bad_request(self):
+        message = SimpleNamespace(
+            text="same content",
+            caption=None,
+            photo=None,
+            video=None,
+            document=None,
+            message_id=900,
+            chat_id=901,
+            edit_text=AsyncMock(side_effect=BadRequest("Message is not modified")),
+        )
+        query = SimpleNamespace(message=message, get_bot=AsyncMock())
+        result = await sin_district._edit_message(query, "same content")
+        self.assertIs(result, message)
+        message.edit_text.assert_awaited_once()
+        query.get_bot.assert_not_awaited()
 
     async def test_ambiguous_telegram_timeout_is_not_retried_to_avoid_duplicate(self):
         order = self._paid_order()
