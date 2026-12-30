@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 
 from telegram import InlineKeyboardMarkup
+from telegram.constants import ParseMode
 from keyboard_layout import build_keyboard
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.error import TelegramError, RetryAfter
@@ -350,87 +351,120 @@ async def broadcast(update, context):
     if await _deny(update): return
     payload = " ".join(context.args).strip()
     if not payload:
-        await update.effective_message.reply_text("Format saat ini: /broadcast <TEKS>. Broadcast media dengan caption belum diaktifkan.")
+        await update.effective_message.reply_text("Format: /broadcast <TEKS>. Media belum didukung.")
         return
     from sin_fileshare_db import connection
     with connection() as conn:
-        ids = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE is_banned=0").fetchall()]
-        cur = conn.execute("INSERT INTO broadcast_runs(admin_id,total) VALUES(?,?)", (update.effective_user.id, len(ids)))
+        ids = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE is_banned=0 ORDER BY user_id").fetchall()]
+        cur = conn.execute(
+            "INSERT INTO broadcast_runs(admin_id,total,message,target,status,previewed) VALUES(?,?,?,'all','ready',1)",
+            (update.effective_user.id, len(ids), payload))
         run_id = cur.lastrowid
-        conn.executemany("INSERT INTO broadcast_recipients(run_id,user_id) VALUES(?,?)", [(run_id, uid) for uid in ids])
-    kb = build_keyboard([[InlineKeyboardButton("KONFIRMASI KIRIM", callback_data=f"broadcast_confirm:{run_id}"), InlineKeyboardButton("BATAL", callback_data=f"broadcast_cancel:{run_id}")]])
-    await update.effective_message.reply_text(f"Konfirmasi broadcast teks ke {len(ids)} pengguna?\n\n{payload}", reply_markup=kb)
-    context.application.bot_data[f"broadcast:{run_id}"] = payload
+        conn.executemany("INSERT INTO broadcast_recipients(run_id,user_id) VALUES(?,?)",
+                         [(run_id, uid) for uid in ids])
+    kb = build_keyboard([
+        [InlineKeyboardButton("🚀 CONFIRM SEND", callback_data=f"broadcast_confirm:{run_id}")],
+        [InlineKeyboardButton("❌ CANCEL", callback_data=f"broadcast_cancel:{run_id}")]
+    ])
+    await update.effective_message.reply_text(
+        f"📢 BROADCAST PREVIEW\nID: {run_id}\nTarget: ALL USERS\nPenerima: {len(ids)}\n\n{payload}",
+        reply_markup=kb)
 
 
 async def broadcast_cancel(update, context):
     q = update.callback_query
     if not _admin(update):
         await q.answer("Khusus admin", show_alert=True); return
-    await q.answer()
-    run_id = int(q.data.split(":")[1])
+    try: run_id = int(q.data.split(":")[1])
+    except (ValueError, IndexError):
+        await q.answer("ID tidak valid.", show_alert=True); return
     with db.connection() as conn:
-        conn.execute("UPDATE broadcast_runs SET status='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'", (run_id,))
-    context.application.bot_data.pop(f"broadcast:{run_id}", None)
-    await q.edit_message_text("Broadcast dibatalkan.")
+        cur = conn.execute(
+            "UPDATE broadcast_runs SET status='cancelled',finished_at=CURRENT_TIMESTAMP "
+            "WHERE id=? AND admin_id=? AND status IN ('ready','draft')",
+            (run_id, update.effective_user.id))
+    await q.answer()
+    await q.edit_message_text("Broadcast dibatalkan." if cur.rowcount else "Draft tidak ditemukan atau sudah diproses.")
 
 
 async def broadcast_confirm(update, context):
     q = update.callback_query
     if not _admin(update):
         await q.answer("Khusus admin", show_alert=True); return
-    await q.answer("Broadcast dimulai.")
-    run_id = int(q.data.split(":")[1])
-    payload = context.application.bot_data.pop(f"broadcast:{run_id}", None)
-    if not payload:
-        await q.edit_message_text("Data broadcast tidak tersedia; buat ulang."); return
+    try: run_id = int(q.data.split(":")[1])
+    except (ValueError, IndexError):
+        await q.answer("ID tidak valid.", show_alert=True); return
     from sin_fileshare_db import connection
     with connection() as conn:
-        ids = [r[0] for r in conn.execute("SELECT user_id FROM broadcast_recipients WHERE run_id=? AND status='pending'", (run_id,)).fetchall()]
+        cur = conn.execute(
+            "UPDATE broadcast_runs SET status='sending' WHERE id=? AND admin_id=? "
+            "AND status='ready' AND message IS NOT NULL AND length(trim(message))>0",
+            (run_id, update.effective_user.id))
+        claimed = cur.rowcount == 1
+        row = conn.execute("SELECT message,total,status FROM broadcast_runs WHERE id=? AND admin_id=?",
+                           (run_id, update.effective_user.id)).fetchone()
+    if not claimed:
+        await q.answer("Broadcast tidak tersedia atau sudah diproses.", show_alert=True)
+        if row is None:
+            await q.edit_message_text(
+                "Draft broadcast tidak ditemukan. Buat draft baru atau kembali ke menu.",
+                reply_markup=build_keyboard([
+                    [InlineKeyboardButton("CREATE NEW BROADCAST", callback_data="xap:broadcast_create")],
+                    [InlineKeyboardButton("BACK", callback_data="xap:broadcast")]]))
+        return
+    await q.answer("Broadcast dimulai.")
+    payload = row["message"]
+    with connection() as conn:
+        ids = [r[0] for r in conn.execute(
+            "SELECT user_id FROM broadcast_recipients WHERE run_id=? AND status='pending' ORDER BY user_id",
+            (run_id,)).fetchall()]
     ok = failed = 0
-    cancelled = False
-    for uid in ids:
+    for index, uid in enumerate(ids):
         with connection() as conn:
             state = conn.execute("SELECT status FROM broadcast_runs WHERE id=?", (run_id,)).fetchone()
-        if not state or state["status"] != "running":
-            cancelled = True
-            break
+        if not state or state["status"] != "sending": break
         try:
             import set_txt
             recipient = db.get_user(uid) or {}
-            personalized = set_txt.render_text(
-                "broadcast", user=recipient, bot=context.bot,
-                context={"message": payload},
-            )
+            personalized = set_txt.render_text("broadcast", user=recipient, bot=context.bot,
+                                               context={"message": payload})
             await context.bot.send_message(uid, personalized, parse_mode=ParseMode.HTML)
-            ok += 1
-            with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='sent' WHERE run_id=? AND user_id=?", (run_id,uid))
+            recipient_status = "sent"; ok += 1
         except RetryAfter as wait:
-            await asyncio.sleep(float(wait.retry_after) + 1)
+            delay = wait.retry_after.total_seconds() if hasattr(wait.retry_after, "total_seconds") else float(wait.retry_after)
+            await asyncio.sleep(delay + 1)
             try:
                 await context.bot.send_message(uid, personalized, parse_mode=ParseMode.HTML)
-                ok += 1
-                with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='sent' WHERE run_id=? AND user_id=?", (run_id,uid))
+                recipient_status = "sent"; ok += 1
             except TelegramError:
-                failed += 1
-                with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='failed' WHERE run_id=? AND user_id=?", (run_id,uid))
+                recipient_status = "failed"; failed += 1
         except TelegramError:
-            failed += 1
-            with connection() as conn: conn.execute("UPDATE broadcast_recipients SET status='failed' WHERE run_id=? AND user_id=?", (run_id,uid))
+            recipient_status = "failed"; failed += 1
+        except Exception:
+            recipient_status = "failed"; failed += 1
+        with connection() as conn:
+            conn.execute("UPDATE broadcast_recipients SET status=? WHERE run_id=? AND user_id=? AND status='pending'",
+                         (recipient_status, run_id, uid))
         await asyncio.sleep(0.05)
     with connection() as conn:
-        conn.execute("UPDATE broadcast_runs SET success=?,failed=?,status=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'",
-                     (ok,failed,"cancelled" if cancelled else "completed",run_id))
-    await q.edit_message_text(f"Broadcast {'dibatalkan' if cancelled else 'selesai'}. Berhasil: {ok}; gagal: {failed}.")
+        pending = conn.execute("SELECT COUNT(*) FROM broadcast_recipients WHERE run_id=? AND status='pending'",
+                               (run_id,)).fetchone()[0]
+        current = conn.execute("SELECT status FROM broadcast_runs WHERE id=?", (run_id,)).fetchone()
+        status = ("cancelled" if current and current["status"] == "cancelled"
+                  else "partial" if failed or pending else "completed")
+        conn.execute("UPDATE broadcast_runs SET success=?,failed=?,status=?,finished_at=CURRENT_TIMESTAMP "
+                     "WHERE id=? AND status IN ('sending','cancelled')", (ok, failed, status, run_id))
+    await q.edit_message_text(
+        f"📢 BROADCAST REPORT\n\n🆔 Broadcast ID: {run_id}\n📨 Total Target: {row['total']}\n"
+        f"✅ Berhasil: {ok}\n❌ Gagal: {failed}\n⏳ Dilewati: {pending}\n📊 Status: {status.upper()}")
 
 
 async def cancelbroadcast(update, context):
     if await _deny(update): return
     with db.connection() as conn:
-        row = conn.execute("SELECT id FROM broadcast_runs WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
+        row = conn.execute("SELECT id FROM broadcast_runs WHERE status='sending' ORDER BY id DESC LIMIT 1").fetchone()
         if row:
-            conn.execute("UPDATE broadcast_runs SET status='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=?", (row["id"],))
-    context.application.bot_data.pop(f"broadcast:{row['id']}", None) if row else None
+            conn.execute("UPDATE broadcast_runs SET status='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='sending'", (row["id"],))
     await update.effective_message.reply_text("Broadcast dibatalkan." if row else "Tidak ada broadcast berjalan.")
 
 

@@ -80,6 +80,14 @@ def init_db():
             total INTEGER NOT NULL DEFAULT 0, success INTEGER NOT NULL DEFAULT 0,
             failed INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running'
         )""")
+        for name, declaration in {
+            "message": "TEXT",
+            "target": "TEXT NOT NULL DEFAULT 'all'",
+            "previewed": "INTEGER NOT NULL DEFAULT 0",
+        }.items():
+            if name not in _columns(conn, "broadcast_runs"):
+                conn.execute(f"ALTER TABLE broadcast_runs ADD COLUMN {name} {declaration}")
+
         conn.execute("""CREATE TABLE IF NOT EXISTS broadcast_recipients (
             run_id INTEGER NOT NULL REFERENCES broadcast_runs(id) ON DELETE CASCADE,
             user_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
