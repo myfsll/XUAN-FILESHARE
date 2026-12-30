@@ -136,7 +136,7 @@ async def _render(query, context, action):
         return
     if action == "cashback":
         import cashback
-        await query.edit_message_text("<b>👛 CASHBACK MANAGEMENT</b>\\nPilih tindakan pengelolaan wallet:", reply_markup=cashback.panel_keyboard(), parse_mode="HTML")
+        await query.edit_message_text("<b>👛 CASHBACK MANAGEMENT</b>\nPilih tindakan pengelolaan wallet:", reply_markup=cashback.panel_keyboard(), parse_mode="HTML")
         return
     if action == "set_txt":
         import set_txt
