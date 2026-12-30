@@ -24,6 +24,9 @@ def init_db():
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_cashback_earned_order ON cashback_ledger(order_id) WHERE order_id IS NOT NULL AND kind='EARNED'")
         c.execute("CREATE INDEX IF NOT EXISTS idx_cashback_user_history ON cashback_ledger(user_id,transaction_id DESC)")
+        c.execute("""CREATE TABLE IF NOT EXISTS cashback_notifications(
+            order_id TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'PENDING',
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(order_id,kind))""")
         c.execute("""CREATE TABLE IF NOT EXISTS cashback_reservations(
             order_id TEXT PRIMARY KEY,user_id INTEGER NOT NULL,amount INTEGER NOT NULL,
             balance_before INTEGER NOT NULL DEFAULT 0,balance_after INTEGER NOT NULL DEFAULT 0,
@@ -114,6 +117,43 @@ def release_reservation(order_id,reason="Order gagal atau kedaluwarsa"):
           VALUES(?,?,'REFUND_REVERSAL',?,?,?,?)""",(r["user_id"],str(order_id),r["amount"],before,after,str(reason)))
         c.execute("UPDATE cashback_reservations SET state='RELEASED' WHERE order_id=? AND state='RESERVED'",(str(order_id),))
         return True
+async def notify_order(application,order_id):
+    """Send earned/used notices once; failed sends remain retryable."""
+    init_db()
+    order=None
+    try:
+        import sin_district
+        order=sin_district.get_order(order_id)
+    except Exception:
+        log.exception("Cannot load order for cashback notification %s",order_id)
+        return
+    if not order:return
+    rows=[]
+    with db.connection() as c:
+        rows=c.execute("SELECT kind,amount FROM cashback_ledger WHERE order_id=? AND kind IN ('EARNED','USED')",(str(order_id),)).fetchall()
+    for row in rows:
+        kind=row["kind"];amount=int(row["amount"])
+        with db.connection() as c:
+            c.execute("""INSERT INTO cashback_notifications(order_id,kind,status) VALUES(?,?,'SENDING')
+                ON CONFLICT(order_id,kind) DO UPDATE SET status='SENDING',updated_at=CURRENT_TIMESTAMP
+                WHERE cashback_notifications.status IN ('PENDING','FAILED')""",(str(order_id),kind))
+            claimed=c.execute("SELECT status FROM cashback_notifications WHERE order_id=? AND kind=?",(str(order_id),kind)).fetchone()
+            if not claimed or claimed["status"]!="SENDING":
+                continue
+        current=balance(order["user_id"])
+        if kind=="EARNED":
+            message=f"🎉 SELAMAT! CASHBACK BERHASIL DITAMBAHKAN\\n\\n👛 Cashback diperoleh: {_money(amount)}\\n💰 Saldo sekarang: {_money(current)}\\n\\nTerima kasih telah berbelanja di XUAN FILE SHARE!"
+        else:
+            message=f"👛 CASHBACK USED!\\n\\nPotongan cashback: {_money(amount)}.\\nSisa saldo: {_money(current)}."
+        try:
+            await application.bot.send_message(order["user_id"],message)
+            status="SENT"
+        except Exception:
+            log.exception("Cashback notification failed order=%s kind=%s",order_id,kind)
+            status="FAILED"
+        with db.connection() as c:
+            c.execute("UPDATE cashback_notifications SET status=?,updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND kind=? AND status='SENDING'",(status,str(order_id),kind))
+
 def _admin(update):
     import bot
     return bool(update.effective_user and update.effective_user.id in bot.ADMIN_IDS)
