@@ -91,14 +91,15 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         send.assert_awaited_once()
         text = send.await_args.kwargs["text"]
         self.assertIn("SIN DISTRICT", text)
-        self.assertIn("Rama", text)
-        self.assertIn(str(self.user_id), text)
-        self.assertIn("@konsuke2", text)
         self.assertIn("VIP KOLPRI", text)
         self.assertIn("Rp20.000", text)
         self.assertIn("QRIS", text)
         self.assertIn(order["order_ref"], text)
-        self.assertIn("WIB", text)
+        self.assertIn("🟩 <b>Pembayaran diterima</b>", text)
+        self.assertIn("📝 <b>Detail Pembayaran</b>", text)
+        self.assertIn("<pre>", text)
+        self.assertIn("Pengen Order Cepat?", text)
+        self.assertEqual(send.await_args.kwargs["parse_mode"], "HTML")
         publication = testimonials.get_publication(order["order_ref"])
         self.assertEqual(publication["status"], "PUBLISHED")
         self.assertEqual(publication["telegram_message_id"], 101)
@@ -125,7 +126,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         text = send.await_args.kwargs["text"]
         self.assertIn("VIP KOLPRI", text)
         self.assertIn("VIP INDO", text)
-        self.assertIn("Jumlah Produk:</b> 2", text)
+        self.assertIn("Jumlah Produk  : 2", text)
         self.assertIn("Rp60.000", text)
 
     async def test_failed_publication_can_be_retried_without_duplicate_after_success(self):
