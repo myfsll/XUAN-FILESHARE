@@ -66,7 +66,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
     def _application(self, send_message=None):
         return SimpleNamespace(bot=SimpleNamespace(
             username="sin_district_bot",
-            send_message=send_message or AsyncMock(return_value=SimpleNamespace(message_id=777))
+            send_message=send_message or AsyncMock(return_value=SimpleNamespace(message_id=777, chat=SimpleNamespace(id=self.channel_id)))
         ))
 
     async def test_pending_payment_never_publishes(self):
@@ -84,7 +84,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_paid_order_publishes_with_verified_data_and_wib_time(self):
         order = self._paid_order()
-        send = AsyncMock(return_value=SimpleNamespace(message_id=101))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=101, chat=SimpleNamespace(id=self.channel_id)))
         self.assertTrue(await testimonials.publish_testimonial(
             self._application(send), order["order_ref"]
         ))
@@ -106,7 +106,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_duplicate_webhook_attempt_does_not_duplicate_post(self):
         order = self._paid_order()
-        send = AsyncMock(return_value=SimpleNamespace(message_id=102))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=102, chat=SimpleNamespace(id=self.channel_id)))
         app = self._application(send)
         self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
         self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
@@ -117,7 +117,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
             str(self.product_a): 1,
             str(self.product_b): 1,
         })
-        send = AsyncMock(return_value=SimpleNamespace(message_id=103))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=103, chat=SimpleNamespace(id=self.channel_id)))
         self.assertTrue(await testimonials.publish_testimonial(
             self._application(send), order["order_ref"]
         ))
@@ -132,7 +132,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         order = self._paid_order()
         send = AsyncMock(side_effect=[
             RuntimeError("temporary Telegram failure"),
-            SimpleNamespace(message_id=104),
+            SimpleNamespace(message_id=104, chat=SimpleNamespace(id=self.channel_id)),
         ])
         app = self._application(send)
         self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
@@ -169,7 +169,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_paid_order_waits_for_channel_then_auto_retry_can_publish(self):
         order = self._paid_order()
         db.set_setting(testimonials.CHANNEL_SETTING, "")
-        send = AsyncMock(return_value=SimpleNamespace(message_id=105))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=105, chat=SimpleNamespace(id=self.channel_id)))
         app = self._application(send)
         self.assertFalse(await testimonials.publish_testimonial(app, order["order_ref"]))
         self.assertEqual(testimonials.get_publication(order["order_ref"])["status"], "PENDING")
@@ -199,7 +199,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
             "status": "paid",
             "provider": "qris",
         }))
-        send = AsyncMock(return_value=SimpleNamespace(message_id=801))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=801, chat=SimpleNamespace(id=self.channel_id)))
         app = self._application(send)
         with patch("sin_district.get_gateway", return_value=gateway), \
              patch("sin_district.deliver_paid_order", new=AsyncMock()):
@@ -213,7 +213,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_ch_testimonial_environment_variable_is_used_as_fallback(self):
         order = self._paid_order()
         db.set_setting(testimonials.CHANNEL_SETTING, "")
-        send = AsyncMock(return_value=SimpleNamespace(message_id=802))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=802, chat=SimpleNamespace(id=self.channel_id)))
         app = self._application(send)
         with patch.dict(os.environ, {"CH_TESTIMONIAL": self.channel_id}):
             self.assertTrue(await testimonials.publish_testimonial(app, order["order_ref"]))
@@ -228,7 +228,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         db.set_setting(testimonials.CHANNEL_SETTING, "-1001111111111")
         send = AsyncMock(side_effect=[
             RuntimeError("temporary Telegram failure"),
-            SimpleNamespace(message_id=803),
+            SimpleNamespace(message_id=803, chat=SimpleNamespace(id=self.channel_id)),
         ])
         app = self._application(send)
         with patch.dict(os.environ, {"CH_TESTIMONIAL": self.channel_id}):
@@ -274,7 +274,7 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
             "status": "paid",
             "provider": "qris",
         }))
-        send = AsyncMock(return_value=SimpleNamespace(message_id=804))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=804, chat=SimpleNamespace(id=self.channel_id)))
         app = self._application(send)
 
         async def signed_request(delivery_id):
@@ -369,6 +369,21 @@ class TestimonialPublicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(result, message)
         message.edit_text.assert_awaited_once()
         query.get_bot.assert_not_awaited()
+
+
+    async def test_telegram_response_must_confirm_configured_channel(self):
+        order = self._paid_order()
+        send = AsyncMock(return_value=SimpleNamespace(
+            message_id=899, chat=SimpleNamespace(id="-1000000000000")
+        ))
+        self.assertFalse(await testimonials.publish_testimonial(
+            self._application(send), order["order_ref"]
+        ))
+        send.assert_awaited_once()
+        publication = testimonials.get_publication(order["order_ref"])
+        self.assertEqual(publication["status"], "FAILED")
+        self.assertIsNone(publication["telegram_message_id"])
+        self.assertIn("chat ID mismatch", publication["last_error"])
 
     async def test_ambiguous_telegram_timeout_is_not_retried_to_avoid_duplicate(self):
         order = self._paid_order()
