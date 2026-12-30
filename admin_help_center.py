@@ -216,7 +216,7 @@ async def admin_help(update, context):
     if not _available_categories(context.application):
         await update.effective_message.reply_text("Help Center belum memiliki command admin yang terdaftar.")
         return
-    text = "<b>SIN DISTRICT — ADMIN HELP CENTER</b>\n\nPilih kategori untuk melihat daftar perintah dan panduan penggunaannya."
+    text = "<b>🛠️ SIN HUB — CENTRAL ADMIN PANEL</b>\n\nPilih kategori untuk melihat daftar perintah dan panduan penggunaannya."
     await update.effective_message.reply_text(
         text, reply_markup=_home_keyboard(context.application), parse_mode=ParseMode.HTML
     )
@@ -240,7 +240,7 @@ async def help_callback(update, context):
     categories = _available_categories(context.application)
     await query.answer()
     if payload == "home":
-        text = "<b>SIN DISTRICT — ADMIN HELP CENTER</b>\n\nPilih kategori untuk melihat daftar perintah dan panduan penggunaannya."
+        text = "<b>🛠️ SIN HUB — CENTRAL ADMIN PANEL</b>\n\nPilih kategori untuk melihat daftar perintah dan panduan penggunaannya."
         await _edit_or_send(query, text, _home_keyboard(context.application))
     elif payload == "main":
         import sin_district
@@ -261,5 +261,5 @@ async def help_callback(update, context):
 
 
 def register(application):
-    application.add_handler(CommandHandler("help", admin_help))
+    application.add_handler(CommandHandler(["admin", "adminpanel", "help"], admin_help))
     application.add_handler(CallbackQueryHandler(help_callback, pattern=r"^admin_help:"))
