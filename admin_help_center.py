@@ -81,6 +81,17 @@ CATEGORIES = {
         "setprotection": ("/setprotection <ON|OFF>", "Mengatur proteksi konten untuk pengiriman berikutnya."),
         "protection": ("/protection", "Melihat status proteksi konten."),
     }),
+    "cashback": ("👛 XUAN CASHBACK WALLET", {
+        "cashbacksettings": ("/cashbacksettings", "Melihat seluruh pengaturan cashback."),
+        "cashbackon": ("/cashbackon", "Mengaktifkan program cashback."),
+        "cashbackoff": ("/cashbackoff", "Menonaktifkan program cashback."),
+        "setcashback": ("/setcashback <PERSEN>", "Mengatur persentase cashback."),
+        "addcashback": ("/addcashback <USER_ID> <NOMINAL> <ALASAN>", "Menambahkan saldo cashback manual beserta audit."),
+        "deductcashback": ("/deductcashback <USER_ID> <NOMINAL> <ALASAN>", "Mengurangi saldo cashback manual beserta audit."),
+        "cashbackuser": ("/cashbackuser <USER_ID>", "Melihat saldo cashback pengguna."),
+        "cashbackstats": ("/cashbackstats", "Melihat statistik cashback."),
+        "cashbackhistory": ("/cashbackhistory", "Melihat riwayat cashback."),
+    }),
     "settxt": ("📝 SET TXT MANAGEMENT", {
         "setwelcometxt": ("/setwelcometxt", "Mengatur pesan welcome/start."),
         "setlistviptxt": ("/setlistviptxt", "Mengatur teks katalog LIST VIP."),
