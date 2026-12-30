@@ -798,7 +798,15 @@ async def _safe_edit_message_text(edit_method, *args, **kwargs):
     except BadRequest as exc:
         if _message_not_modified(exc):
             logger.info("[CALLBACK] Message not modified, safely ignored")
-            return None
+            owner = getattr(edit_method, "__self__", None)
+            original_message = getattr(owner, "message", None)
+            if original_message is not None:
+                return original_message
+            return SimpleNamespace(
+                message_id=kwargs.get("message_id"),
+                chat_id=kwargs.get("chat_id"),
+                photo=None,
+            )
         logger.exception("[CALLBACK] Telegram rejected message edit: %s", exc)
         raise
 
@@ -1172,7 +1180,7 @@ async def _checkout_listvip(query, context, product_id, session_token):
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
             except TelegramError:
                 logger.warning("Could not remove QRIS after concurrent cancellation for %s", order["order_ref"], exc_info=True)
-            await context.bot.edit_message_text(
+            await _safe_edit_message_text(context.bot.edit_message_text,
                 chat_id=query.message.chat_id, message_id=instruction.message_id,
                 text="Permintaan pembatalan sedang diproses.\n\nSIN DISTRICT — DIGITAL STORE",
                 reply_markup=_main_keyboard(),
@@ -1387,21 +1395,14 @@ async def callback(update, context):
             ])
             if (q.message.photo and order.get("qris_message_id") == q.message.message_id
                     and order.get("payment_message_id")):
-                try:
-                    await context.bot.edit_message_text(
-                        chat_id=order["qris_chat_id"],
-                        message_id=order["payment_message_id"],
-                        text=format_order(order),
-                        reply_markup=kb,
-                        parse_mode=ParseMode.HTML,
-                    )
-                except BadRequest as exc:
-                    if _message_not_modified(exc):
-                        logger.info("[CALLBACK] Message not modified, safely ignored chat_id=%s message_id=%s",
-                                    order["qris_chat_id"], order["payment_message_id"])
-                    else:
-                        logger.exception("[CALLBACK] Order status message edit failed order_ref=%s", parts[2])
-                        raise
+                await _safe_edit_message_text(
+                    context.bot.edit_message_text,
+                    chat_id=order["qris_chat_id"],
+                    message_id=order["payment_message_id"],
+                    text=format_order(order),
+                    reply_markup=kb,
+                    parse_mode=ParseMode.HTML,
+                )
             else:
                 await _edit_message(q, format_order(order), kb)
         elif action == "cancel" and len(parts) == 3:
