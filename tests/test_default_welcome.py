@@ -68,6 +68,30 @@ class DefaultWelcomeTests(unittest.TestCase):
         save.assert_called_once_with(123, 123, 789, False)
 
 
+    def test_active_vip_count_uses_current_membership_and_unique_channels(self):
+        import bot
+
+        sin_district.add_product("VIP A", "test", 1000, "-100111")
+        sin_district.add_product("VIP A duplicate", "test", 1000, "-100111")
+        sin_district.add_product("VIP B", "test", 1000, "-100222")
+        api = SimpleNamespace(
+            get_chat_member=AsyncMock(side_effect=[
+                SimpleNamespace(status="member"),
+                SimpleNamespace(status="left"),
+            ])
+        )
+        self.assertEqual(asyncio.run(bot._active_vip_count(api, 123)), 1)
+
+    def test_cashback_balance_reads_existing_wallet_without_creating_one(self):
+        import bot
+        import cashback
+
+        cashback.init_db()
+        self.assertEqual(bot._cashback_balance_for_user(123), 0)
+        with db.connection() as conn:
+            conn.execute("INSERT INTO cashback_wallets(user_id,balance) VALUES(123,5000)")
+        self.assertEqual(bot._cashback_balance_for_user(123), 5000)
+
     def test_no_custom_welcome_module_or_handlers_are_registered(self):
         import bot
         import sin_admin
