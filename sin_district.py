@@ -627,7 +627,12 @@ def mark_payment_failed(order_ref, note=""):
         conn.execute("UPDATE district_orders SET status='payment_failed',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
         _release_reserved_stock(conn, order_ref)
         _event(conn, order_ref, "payment_failed", note or "Pembuatan invoice gagal.")
-        return True
+    try:
+        import cashback
+        cashback.release_reservation(str(order_ref), note or "Pembuatan invoice gagal")
+    except Exception:
+        logger.exception("Could not release cashback reservation for %s", order_ref)
+    return True
 
 
 def mark_expired(order_ref):
@@ -638,38 +643,42 @@ def mark_expired(order_ref):
         conn.execute("UPDATE district_orders SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
         _release_reserved_stock(conn, order_ref)
         _event(conn, order_ref, "expired", "Invoice kedaluwarsa.")
-        return True
+    try:
+        import cashback
+        cashback.release_reservation(str(order_ref), "Invoice KiPay kedaluwarsa")
+    except Exception:
+        logger.exception("Could not release cashback reservation for expired order %s", order_ref)
+    return True
 
 
 def mark_paid(order_ref):
-    changed = False
+    process_cashback = False
     with db.connection() as conn:
         row = conn.execute("SELECT * FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
         if not row or row["status"] in {"completed", "cancelled", "expired"}:
             return False
-        if row["status"] in {"paid", "preparing", "delivery_failed"}:
-            return True
-        changed = conn.execute(
-            "UPDATE district_orders SET status='paid',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_ref=? AND status NOT IN ('paid','preparing','delivering','delivery_failed','completed','cancelled','expired')",
-            (str(order_ref),),
-        ).rowcount == 1
-        if not changed:
-            return False
-        if row["voucher_code"]:
-            conn.execute("UPDATE district_vouchers SET used_count=used_count+1 WHERE code=?", (row["voucher_code"],))
-        _event(conn, order_ref, "paid", "Pembayaran terverifikasi oleh KiPay.")
-        conn.execute(
-            "UPDATE district_orders SET status='preparing',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?",
-            (str(order_ref),),
-        )
-        _event(conn, order_ref, "preparing", "Sistem menyiapkan akses produk.")
-    # The only callers are gateway-verified PAID paths (webhook/status refresh).
-    # Cashback ledger has a unique order_id claim, so repeated paid callbacks cannot award twice.
-    try:
-        import cashback
-        cashback.apply_earned(str(order_ref))
-    except Exception:
-        logger.exception("Cashback award failed for verified paid order %s", order_ref)
+        if row["status"] in {"paid", "preparing", "delivering", "delivery_failed"}:
+            process_cashback = True
+        else:
+            changed = conn.execute(
+                "UPDATE district_orders SET status='paid',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_ref=? AND status NOT IN ('paid','preparing','delivering','delivery_failed','completed','cancelled','expired')",
+                (str(order_ref),),
+            ).rowcount == 1
+            if not changed:
+                return False
+            if row["voucher_code"]:
+                conn.execute("UPDATE district_vouchers SET used_count=used_count+1 WHERE code=?", (row["voucher_code"],))
+            _event(conn, order_ref, "paid", "Pembayaran terverifikasi oleh KiPay.")
+            conn.execute("UPDATE district_orders SET status='preparing',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
+            _event(conn, order_ref, "preparing", "Sistem menyiapkan akses produk.")
+            process_cashback = True
+    if process_cashback:
+        try:
+            import cashback
+            cashback.finalize_reservation(str(order_ref))
+            cashback.apply_earned(str(order_ref))
+        except Exception:
+            logger.exception("Cashback processing failed for verified paid order %s", order_ref)
     return True
 
 async def refresh_order_payment(application, order_ref):
