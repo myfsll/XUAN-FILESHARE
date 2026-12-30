@@ -222,6 +222,48 @@ async def protection_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ================= /START =================
+async def _active_vip_count(bot_api, user_id):
+    """Count distinct active VIP channels where this Telegram user is currently a member."""
+    import sin_district
+
+    sin_district.init_db()
+    with storage.connection() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT chat_id FROM district_products WHERE active=1"
+        ).fetchall()
+    count = 0
+    for row in rows:
+        chat_id = row["chat_id"]
+        try:
+            member = await bot_api.get_chat_member(chat_id=chat_id, user_id=int(user_id))
+            status = getattr(member, "status", "")
+            is_member = status in {"member", "administrator", "creator"}
+            if status == "restricted":
+                is_member = bool(getattr(member, "is_member", False))
+            if is_member:
+                count += 1
+        except Exception:
+            # A channel the bot cannot inspect must not be reported as active.
+            logger.warning(
+                "Could not verify VIP membership user_id=%s chat_id=%s",
+                user_id, chat_id, exc_info=True,
+            )
+    return count
+
+
+def _cashback_balance_for_user(user_id):
+    """Read the existing wallet without creating a wallet for first-time users."""
+    import cashback
+
+    cashback.init_db()
+    with storage.connection() as conn:
+        row = conn.execute(
+            "SELECT balance FROM cashback_wallets WHERE user_id=?",
+            (int(user_id),),
+        ).fetchone()
+    return int(row["balance"]) if row else 0
+
+
 async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Always send a fresh main-menu message for /start; never edit an old menu."""
     import html
@@ -230,9 +272,22 @@ async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     chat_id = update.effective_chat.id
     user_id = user.id if user else None
-    first_name = getattr(user, "first_name", None) or "teman"
     import set_txt
-    welcome_text = set_txt.render_text("welcome", user=user, bot=context.bot)
+    vip_count = await _active_vip_count(context.bot, user_id) if user_id is not None else 0
+    try:
+        cashback_balance = _cashback_balance_for_user(user_id) if user_id is not None else 0
+    except Exception:
+        logger.exception("Could not read cashback balance for /start user_id=%s", user_id)
+        cashback_balance = 0
+    welcome_text = set_txt.render_text(
+        "welcome",
+        user=user,
+        bot=context.bot,
+        context={
+            "vip_count": str(vip_count),
+            "cashback_balance": format(cashback_balance, ",").replace(",", "."),
+        },
+    )
     keyboard = sin_district._main_keyboard()
 
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new_message user_id=%s chat_id=%s", user_id, chat_id)
