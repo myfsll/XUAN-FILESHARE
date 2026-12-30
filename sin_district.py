@@ -1573,8 +1573,14 @@ async def callback(update, context):
                 try:
                     response = await get_gateway().get_transaction(payment["trx_id"])
                     latest = response.get("transaction") if isinstance(response, dict) else response
-                    if not isinstance(latest, dict) or int(latest.get("amount") or 0) != int(payment["amount"]):
+                    if not isinstance(latest, dict):
                         raise KipayError("Data transaksi KiPay tidak valid.")
+                    if str(latest.get("trx_id") or "") != str(payment["trx_id"]):
+                        raise KipayError("ID transaksi KiPay tidak cocok.")
+                    if int(latest.get("amount") or 0) != int(payment["amount"]):
+                        raise KipayError("Nominal transaksi KiPay tidak cocok.")
+                    if str(latest.get("note") or "") != str(order_ref):
+                        raise KipayError("Referensi order KiPay tidak cocok.")
                     gateway_status = str(latest.get("status") or "").lower()
                     if gateway_status not in {"pending", "paid", "expired"}:
                         raise KipayError("Status transaksi KiPay tidak dikenali.")
