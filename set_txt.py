@@ -171,6 +171,14 @@ def render_text(key, user=None, bot=None, context=None):
             if value is not None:
                 values[tag] = str(value)
     raw = get_text(key)
+    if key == "welcome" and raw == DEFAULTS["welcome"]:
+        from telegram_tables import build_two_column_table
+        table = build_two_column_table("INFORMASI", "DETAIL", [
+            ("USER ID", values["ID"]),
+            ("STATUS", f'{values["VIP_COUNT"]} VIP'),
+            ("SALDO", f'Rp{values["CASHBACK_BALANCE"]}'),
+        ])
+        return f'Halo, {html.escape(full)}! ✨\n' + table + '\nᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️'
     for tag, value in values.items():
         safe = value if tag == "MENTION" else html.escape(value)
         raw = raw.replace("{" + tag + "}", safe)

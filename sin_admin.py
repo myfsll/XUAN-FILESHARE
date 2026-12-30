@@ -51,7 +51,7 @@ async def users(update, context):
          "BAN" if r["is_banned"] else "OK") for r in rows
     ])
     await update.effective_message.reply_text(
-        f"USERS — halaman {page}\\n" + table + "\\nGunakan /users <halaman>.",
+        f"USERS — halaman {page}\n" + table + "\nGunakan /users <halaman>.",
         parse_mode=ParseMode.HTML)
 
 
@@ -401,6 +401,19 @@ async def broadcast_cancel(update, context):
     await q.edit_message_text("Broadcast dibatalkan." if cur.rowcount else "Draft tidak ditemukan atau sudah diproses.")
 
 
+def _broadcast_report_text(run_id, total, success, failed, skipped, status):
+    from telegram_tables import build_two_column_table
+    table = build_two_column_table("INFORMASI", "HASIL", [
+        ("Broadcast ID", run_id),
+        ("Total Target", total),
+        ("Berhasil", success),
+        ("Gagal", failed),
+        ("Dilewati", skipped),
+        ("Status", str(status).upper()),
+    ])
+    return "📢 <b>BROADCAST REPORT</b>\n" + table
+
+
 async def broadcast_confirm(update, context):
     q = update.callback_query
     if not _admin(update):
@@ -469,8 +482,8 @@ async def broadcast_confirm(update, context):
         conn.execute("UPDATE broadcast_runs SET success=?,failed=?,status=?,finished_at=CURRENT_TIMESTAMP "
                      "WHERE id=? AND status IN ('sending','cancelled')", (ok, failed, status, run_id))
     await q.edit_message_text(
-        f"📢 BROADCAST REPORT\n\n🆔 Broadcast ID: {run_id}\n📨 Total Target: {row['total']}\n"
-        f"✅ Berhasil: {ok}\n❌ Gagal: {failed}\n⏳ Dilewati: {pending}\n📊 Status: {status.upper()}")
+        _broadcast_report_text(run_id, row["total"], ok, failed, pending, status),
+        parse_mode=ParseMode.HTML)
 
 
 async def cancelbroadcast(update, context):
@@ -488,7 +501,9 @@ async def broadcaststats(update, context):
         r = conn.execute("SELECT * FROM broadcast_runs ORDER BY id DESC LIMIT 1").fetchone()
     if not r:
         await update.effective_message.reply_text("Belum ada riwayat broadcast."); return
-    await update.effective_message.reply_text(f"Broadcast #{r['id']}\nStatus: {r['status']}\nTotal: {r['total']}\nBerhasil: {r['success']}\nGagal: {r['failed']}")
+    await update.effective_message.reply_text(
+        _broadcast_report_text(r["id"], r["total"], r["success"], r["failed"], 0, r["status"]),
+        parse_mode=ParseMode.HTML)
 
 
 def register(app):
