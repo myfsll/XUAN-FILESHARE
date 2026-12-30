@@ -824,7 +824,8 @@ def format_order(order):
         f"Status: <b>{status_labels.get(status, status.upper())}</b>\n\n"
         f"<b>Rincian produk</b>\n{products}\n\n"
         f"Subtotal: Rp{order['subtotal']:,}\nDiskon: Rp{order['discount']:,}\n"
-        f"<b>Total pesanan: Rp{order['total']:,}</b>\n"
+        + (f"Cashback digunakan: Rp{int(order.get('cashback_used') or 0):,}\n" if int(order.get("cashback_used") or 0) else "")
+        + f"<b>Total pembayaran: Rp{order['total']:,}</b>\n"
         f"{payment_info}\n"
         f"<b>PROGRES {current}/{total}</b>\n{progress}\n\n"
         f"<b>Aktivitas terakhir</b>\n{events or '-'}"
