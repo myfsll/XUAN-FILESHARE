@@ -201,7 +201,7 @@ async def publish_testimonial(application, order_ref):
                    WHERE order_ref=? AND status='SENDING'""",
                 (str(exc)[:1000], str(order_ref)),
             )
-        logger.exception("Testimonial publication failed for %s", order_ref)
+        logger.exception("Testimonial publication failed for order_ref=%s channel_id=%s", order_ref, channel_id)
         await _notify_admins(application, f"⚠️ Testimoni SIN DISTRICT gagal dipublikasikan untuk order {order_ref}. Gunakan /retrytestimoni {order_ref}.")
         return False
 
@@ -262,7 +262,7 @@ async def set_testimonial_channel(update, context):
 async def test_testimonial_channel(update, context):
     if not _admin(update):
         return
-    channel_id = db.get_setting(CHANNEL_SETTING)
+    channel_id = configured_channel_id()
     if not channel_id:
         await update.effective_message.reply_text("Channel testimoni belum dikonfigurasi.")
         return
@@ -287,7 +287,7 @@ async def test_testimonial_channel(update, context):
 async def send_testimonial_sample(update, context):
     if not _admin(update):
         return
-    channel_id = db.get_setting(CHANNEL_SETTING)
+    channel_id = configured_channel_id()
     if not channel_id:
         await update.effective_message.reply_text("Atur channel terlebih dahulu dengan /settestichannel.")
         return
