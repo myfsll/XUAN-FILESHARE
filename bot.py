@@ -604,13 +604,28 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
             await query.edit_message_text("❌ Verifikasi berhasil, tetapi file gagal dikirim. Coba buka ulang link.")
         return
 
+    # All required channels are positively verified. Replace the gate page with
+    # the requested success notice, then send the existing canonical main menu.
+    success_text = (
+        "🎉 <b>VERIFIKASI BERHASIL!</b>\n\n"
+        "Terima kasih telah bergabung dengan seluruh channel resmi XUAN FILE SHARE.\n\n"
+        "Sekarang kamu sudah bisa menggunakan seluruh layanan kami.\n\n"
+        "Silakan pilih menu yang tersedia di bawah ini."
+    )
     try:
         await query.edit_message_text(
-            "✅ <b>Subscription verified.</b>\nAkses telah dibuka.",
+            success_text,
             parse_mode=ParseMode.HTML,
         )
     except TelegramError:
-        pass
+        # The original gate message may already have been edited or deleted;
+        # successful membership verification must still unlock the main menu.
+        logger.exception(
+            "Could not replace Force Subscribe page after successful verification user_id=%s",
+            update.effective_user.id,
+        )
+
+    await send_start_menu(update, context)
 
 
 async def kipaytest(update: Update, context: ContextTypes.DEFAULT_TYPE):
