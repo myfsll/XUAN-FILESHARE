@@ -83,12 +83,13 @@ def build_testimonial(order, payment, user):
         for item in items
     )
     total_quantity = sum(int(item.get("quantity") or 1) for item in items)
+    payment_method = html.escape(str(payment.get("provider") or "QRIS").upper())
     receipt_lines = (
         f"Produk         : {product_lines}\n"
         f"Jumlah Produk  : {total_quantity}\n"
         f"Order ID       : {html.escape(str(order['order_ref']))}\n"
         f"Total          : {_rupiah(payment['amount'])}\n"
-        "Metode         : QRIS"
+        f"Metode         : {payment_method}"
     )
     return (
         "<b>TESTIMONI ORDER SIN DISTRICT</b>\n"
