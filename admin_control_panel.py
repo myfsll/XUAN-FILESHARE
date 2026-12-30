@@ -71,6 +71,7 @@ def _main_keyboard():
         [("USER MANAGE", "users")],
         [("BROADCAST MANAGE", "broadcast")],
         [("BOT CONFIGURATION", "config")],
+        [("📝 SET TXT", "set_txt")],
     ])
 
 def _back():
@@ -131,6 +132,12 @@ async def _render(query, context, action):
         return
     if action == "close":
         await query.edit_message_text("Admin Panel ditutup.")
+        return
+    if action == "set_txt":
+        import set_txt
+        await query.edit_message_text(
+            "<b>📝 SET TXT MANAGEMENT</b>\\nPilih jenis teks yang ingin dikelola.",
+            reply_markup=set_txt._menu(), parse_mode="HTML")
         return
     if action in {"products", "orders", "payments", "users", "broadcast", "config"}:
         titles = {
