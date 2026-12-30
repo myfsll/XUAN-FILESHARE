@@ -58,6 +58,19 @@ class SetTxtTests(unittest.TestCase):
         finally:
             set_txt.set_text("welcome", original)
 
+    def test_broadcast_message_placeholder_is_personalized_and_escaped(self):
+        original = set_txt.get_text("broadcast")
+        try:
+            set_txt.set_text("broadcast", "<b>{NAME}</b>: {MESSAGE}")
+            rendered = set_txt.render_text(
+                "broadcast",
+                {"user_id": 55, "first_name": "<Admin>", "username": None},
+                context={"message": "<hello>"},
+            )
+            self.assertEqual(rendered, "<b>&lt;Admin&gt;</b>: &lt;hello&gt;")
+        finally:
+            set_txt.set_text("broadcast", original)
+
     def test_contextless_transaction_placeholders_have_fallback(self):
         original = set_txt.get_text("order")
         try:
