@@ -824,6 +824,8 @@ def main():
     sin_banners.register(app)
     import sin_district
     sin_district.register(app)
+    import cashback
+    cashback.register(app)
     import sin_product_admin
     sin_product_admin.register(app)
     import admin_help_center
