@@ -226,10 +226,10 @@ async def _edit_or_send(query, text, markup):
 async def admin_help(update, context):
     if not _admin(update):
         await update.effective_message.reply_text(
-            "⛔ Command /help dan Help Center hanya tersedia untuk admin.\\n\\n"
-            "👛 <b>XUAN CASHBACK WALLET</b>\\n"
-            "/mycashback — Melihat saldo cashback.\\n"
-            "/cashback — Informasi program cashback.\\n"
+            "⛔ Command /help dan Help Center hanya tersedia untuk admin.\n\n"
+            "👛 <b>XUAN CASHBACK WALLET</b>\n"
+            "/mycashback — Melihat saldo cashback.\n"
+            "/cashback — Informasi program cashback.\n"
             "/cashbackhistory — Melihat riwayat cashback.",
             parse_mode=ParseMode.HTML)
         return
