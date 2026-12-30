@@ -77,10 +77,18 @@ class DefaultWelcomeTests(unittest.TestCase):
         api = SimpleNamespace(
             get_chat_member=AsyncMock(side_effect=[
                 SimpleNamespace(status="member"),
-                SimpleNamespace(status="left"),
+                SimpleNamespace(status="member"),
             ])
         )
-        self.assertEqual(asyncio.run(bot._active_vip_count(api, 123)), 1)
+        self.assertEqual(asyncio.run(bot._active_vip_count(api, 123)), 2)
+
+        expired_api = SimpleNamespace(
+            get_chat_member=AsyncMock(side_effect=[
+                SimpleNamespace(status="left"),
+                SimpleNamespace(status="kicked"),
+            ])
+        )
+        self.assertEqual(asyncio.run(bot._active_vip_count(expired_api, 123)), 0)
 
     def test_cashback_balance_reads_existing_wallet_without_creating_one(self):
         import bot
