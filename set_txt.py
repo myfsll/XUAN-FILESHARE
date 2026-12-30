@@ -2,6 +2,7 @@
 import html
 import logging
 import re
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -158,7 +159,7 @@ async def _begin(update, context, key):
     if not _admin(update) or not _private(update):
         await update.effective_message.reply_text("⛔ SET TXT hanya untuk admin melalui chat pribadi.")
         return
-    context.user_data[SESSION_KEY] = {"key":key, "admin_id":update.effective_user.id}
+    context.user_data[SESSION_KEY] = {"key":key, "admin_id":update.effective_user.id, "created_at":time.time()}
     await update.effective_message.reply_text(
         f"<b>{LABELS[key]}</b>\n\nTeks saat ini:\n{get_text(key)}\n\nSilakan kirim teks baru. Format HTML Telegram didukung. Kirim /cancel untuk membatalkan.",
         parse_mode=ParseMode.HTML,
@@ -201,6 +202,10 @@ async def text_input(update, context):
     pending = context.user_data.get(SESSION_KEY)
     if not pending:
         return
+    if time.time() - float(pending.get("created_at", 0)) > 600:
+        context.user_data.pop(SESSION_KEY, None)
+        await update.effective_message.reply_text("Sesi SET TXT kedaluwarsa. Jalankan command lagi.")
+        return
     if not _admin(update) or not _private(update) or pending.get("admin_id") != update.effective_user.id:
         context.user_data.pop(SESSION_KEY, None)
         return
@@ -237,7 +242,7 @@ async def callback(update, context):
         if key not in DEFAULTS:
             await q.edit_message_text("Template tidak dikenal.", reply_markup=_menu())
             return
-        context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id}
+        context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id,"created_at":time.time()}
         current = get_text(key)
         await q.edit_message_text(f"<b>{LABELS[key]}</b>\n\n<pre>{html.escape(current[:3500])}</pre>", reply_markup=_kb([[("EDIT TEXT","edit:"+key)],[("BACK","menu"),("CANCEL","cancel")]]), parse_mode=ParseMode.HTML)
     elif action.startswith("edit:"):
