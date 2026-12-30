@@ -1181,20 +1181,30 @@ async def _show_product_confirmation(query, context, product_id, session_token=N
         await _render_listvip(query, query.from_user.id, context)
         return
     token = session_token or create_product_confirmation(query.from_user.id, product_id, product["price"])
-    text = ("<b>KONFIRMASI PRODUK</b>\n\n"
-            f"Produk: <b>{html.escape(product['name'])}</b>\n"
-            f"Harga: <b>Rp{int(product['price']):,}</b>\n"
-            "Jumlah: 1\n\nSilakan periksa produk sebelum melanjutkan pembayaran.")
-    keyboard = InlineKeyboardMarkup([
-        [_button("KONFIRMASI & BAYAR", f"listvip:confirm:{token}", "success")],
-        [_button("BATALKAN / KEMBALI KE MENU TOKO", f"listvip:cancelconfirm:{token}", "danger")],
-    ])
+    price = int(product["price"])
+    wallet = 0
+    try:
+        import cashback
+        if cashback.setting("enabled") == "ON" and cashback.setting("use_enabled") == "ON":
+            wallet = cashback.balance(query.from_user.id)
+    except Exception:
+        logger.exception("Could not read cashback wallet during VIP confirmation")
+    text = ("<b>🛒 KONFIRMASI PEMBELIAN</b>\n\n"
+            f"📦 Produk: <b>{html.escape(product['name'])}</b>\n"
+            f"💰 Harga: <b>Rp{price:,}</b>\n"
+            f"👛 Saldo Cashback: <b>Rp{wallet:,}</b>\n\n"
+            "Pilih metode pembayaran. Penggunaan cashback bersifat opsional.")
+    rows = [[_button("💳 BAYAR NORMAL", f"listvip:confirm:{token}", "success")]]
+    if wallet > 0 and int(wallet) >= int(__import__("cashback").setting("minimum_balance")) and price > 1:
+        rows.append([_button(f"👛 GUNAKAN CASHBACK (maks Rp{min(wallet,price-1):,})", f"listvip:confirmcash:{token}", "success")])
+    rows.append([_button("BATALKAN / KEMBALI KE MENU TOKO", f"listvip:cancelconfirm:{token}", "danger")])
+    keyboard = InlineKeyboardMarkup(rows)
     import sin_banners
     await sin_banners.render_page(SimpleNamespace(callback_query=query), context, "product",
                                   text, keyboard, edit=True, product_id=product_id)
 
 
-async def _checkout_listvip(query, context, product_id, session_token):
+async def _checkout_listvip(query, context, product_id, session_token, use_cashback=False):
     """Create a single-product order only after a persisted user confirmation."""
     user_id = query.from_user.id
     session = get_product_confirmation(session_token, user_id)
@@ -1208,17 +1218,29 @@ async def _checkout_listvip(query, context, product_id, session_token):
         cancel_product_session(session_token, user_id)
         await _edit_message(query, "Harga produk telah berubah. Periksa harga terbaru sebelum membayar.", _main_keyboard(), parse_mode=None)
         return
-    confirm_product_session(session_token, user_id)
-    key = f"listvip:{user_id}:{session_token}"
+    choice = "cashback" if use_cashback else "normal"
+    if not confirm_product_session(session_token, user_id, choice):
+        await _edit_message(query, "Pilihan checkout ini sudah diproses dengan metode lain. Buka katalog untuk membuat pesanan baru.", _main_keyboard(), parse_mode=None)
+        return
+    cashback_amount = 0
+    if use_cashback:
+        import cashback
+        wallet = cashback.balance(user_id)
+        cashback_amount = min(wallet, max(0, int(product["price"]) - 1))
+        if cashback_amount <= 0:
+            await _edit_message(query, "⚠️ Saldo cashback tidak mencukupi untuk checkout ini. Silakan bayar normal.", _main_keyboard(), parse_mode=None)
+            return
+    key = f"listvip:{user_id}:{session_token}:{choice}"
     order = None
     invoice = None
     try:
         order = create_order(
             user_id, {str(product_id): 1}, idempotency_key=key,
             expected_prices={str(product_id): int(session["quoted_price"])},
+            cashback_amount=cashback_amount,
         )
         if not order.get("reused"):
-            logger.info("[ORDER] Order created: %s user_id=%s", order["order_ref"], user_id)
+            logger.info("[ORDER] Order created: %s user_id=%s cashback_used=%s", order["order_ref"], user_id, cashback_amount)
         if order.get("reused"):
             existing = get_order(order["order_ref"], user_id)
             payment = payment_store.get_payment_by_ref(order["order_ref"])
@@ -1635,12 +1657,12 @@ async def callback(update, context):
         await q.answer()
         if action == "select" and len(parts) == 3 and parts[2].isdigit():
             await _show_product_confirmation(q, context, int(parts[2]))
-        elif action == "confirm" and len(parts) == 3:
+        elif action in {"confirm", "confirmcash"} and len(parts) == 3:
             session = get_product_confirmation(parts[2], q.from_user.id)
             if not session:
                 await _edit_message(q, "Sesi konfirmasi tidak valid atau kedaluwarsa. Silakan pilih produk kembali.", _main_keyboard(), parse_mode=None)
                 return
-            await _checkout_listvip(q, context, int(session["product_id"]), parts[2])
+            await _checkout_listvip(q, context, int(session["product_id"]), parts[2], use_cashback=(action == "confirmcash"))
         elif action == "cancelconfirm" and len(parts) == 3:
             cancel_product_session(parts[2], q.from_user.id)
             context.user_data.pop("district_cart_mode", None)
