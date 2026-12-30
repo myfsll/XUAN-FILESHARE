@@ -998,28 +998,7 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
 async def _show_shop_menu_locked(update, context, edit=False):
     """Render the main menu and recover safely from stale Telegram message IDs."""
     import set_txt
-    welcome_context = {}
-    user_id = update.effective_user.id if update.effective_user else None
-    if user_id is not None:
-        try:
-            import cashback
-            welcome_context["cashback_balance"] = format(cashback.balance(user_id), ",").replace(",", ".")
-        except Exception:
-            logger.exception("Could not load cashback balance for welcome table user_id=%s", user_id)
-        try:
-            with db.connection() as conn:
-                count = conn.execute(
-                    """SELECT COALESCE(SUM(i.quantity), 0) AS vip_count
-                       FROM district_order_items i
-                       JOIN district_orders o ON o.order_ref=i.order_ref
-                       WHERE o.user_id=? AND o.status='completed'""",
-                    (int(user_id),),
-                ).fetchone()
-            welcome_context["vip_count"] = int(count["vip_count"] or 0)
-        except Exception:
-            logger.exception("Could not load completed VIP count for welcome table user_id=%s", user_id)
-    text = set_txt.render_text("welcome", user=update.effective_user, bot=context.bot,
-                               context=welcome_context)
+    text = set_txt.render_text("welcome", user=update.effective_user, bot=context.bot)
     import sin_banners
     markup = _main_keyboard()
     chat_id = update.effective_chat.id
