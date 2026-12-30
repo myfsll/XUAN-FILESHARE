@@ -192,13 +192,15 @@ async def publish_testimonial(application, order_ref):
     try:
         user = db.get_user(order["user_id"]) or {}
         message = build_testimonial(order, payment, user)
-        username = getattr(application.bot, "username", None)
-        if not username:
-            me = await application.bot.get_me()
-            username = getattr(me, "username", None)
+        # Resolve the real Telegram bot identity before creating its deep link.
+        me = await application.bot.get_me()
+        username = getattr(me, "username", None)
         keyboard = (
             InlineKeyboardMarkup([[
-                InlineKeyboardButton("🛍 ORDER SEKARANG", url=f"https://t.me/{username}")
+                InlineKeyboardButton(
+                    "🛍 ORDER SEKARANG",
+                    url=f"https://t.me/{username}?start=order",
+                )
             ]])
             if username else None
         )
