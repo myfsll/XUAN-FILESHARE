@@ -134,11 +134,10 @@ async def notify_order(application,order_id):
     for row in rows:
         kind=row["kind"];amount=int(row["amount"])
         with db.connection() as c:
-            c.execute("""INSERT INTO cashback_notifications(order_id,kind,status) VALUES(?,?,'SENDING')
+            claimed=c.execute("""INSERT INTO cashback_notifications(order_id,kind,status) VALUES(?,?,'SENDING')
                 ON CONFLICT(order_id,kind) DO UPDATE SET status='SENDING',updated_at=CURRENT_TIMESTAMP
-                WHERE cashback_notifications.status IN ('PENDING','FAILED')""",(str(order_id),kind))
-            claimed=c.execute("SELECT status FROM cashback_notifications WHERE order_id=? AND kind=?",(str(order_id),kind)).fetchone()
-            if not claimed or claimed["status"]!="SENDING":
+                WHERE cashback_notifications.status IN ('PENDING','FAILED')""",(str(order_id),kind)).rowcount
+            if not claimed:
                 continue
         current=balance(order["user_id"])
         if kind=="EARNED":
