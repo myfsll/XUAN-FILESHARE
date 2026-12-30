@@ -58,6 +58,22 @@ class SetTxtTests(unittest.TestCase):
         finally:
             set_txt.set_text("welcome", original)
 
+    def test_dynamic_welcome_vip_and_cashback_placeholders(self):
+        original = set_txt.get_text("welcome")
+        try:
+            set_txt.set_text("welcome", "Halo {NAME} / {ID}\nSTATUS {VIP_COUNT} VIP\nSALDO Rp{CASHBACK_BALANCE}")
+            rendered = set_txt.render_text(
+                "welcome",
+                {"id": 55, "first_name": "<Ayu>", "last_name": "Test"},
+                context={"vip_count": 2, "cashback_balance": "5.000"},
+            )
+            self.assertEqual(
+                rendered,
+                "Halo &lt;Ayu&gt; Test / 55\nSTATUS 2 VIP\nSALDO Rp5.000",
+            )
+        finally:
+            set_txt.set_text("welcome", original)
+
     def test_broadcast_message_placeholder_is_personalized_and_escaped(self):
         original = set_txt.get_text("broadcast")
         try:
