@@ -18,17 +18,17 @@ PREFIX = "settxt:"
 MAX_TEXT = 4096
 
 DEFAULTS = {
-    "welcome": "Halo, {FIRST_NAME}! ✨\\n━━━━━━━━━━━━━━━━━━━━\\nSilakan lanjut ke menu untuk melihat katalog VIP 🛍️\\n━━━━━━━━━━━━━━━━━━━━\\nEnjoy ya! 💗",
-    "listvip": "🛍️ <b>LIST VIP</b>\\nPilih produk yang ingin kamu pesan.",
-    "help": "ℹ️ <b>HELP CENTER</b>\\nGunakan menu bot untuk melihat layanan yang tersedia.",
-    "about": "✨ <b>ABOUT XUAN FILE SHARE</b>\\nLayanan digital Xuan File Share.",
-    "order": "📦 <b>INFORMASI ORDER</b>\\nOrder: {ORDER_ID}\\nProduk: {PRODUCT_NAME}\\nTotal: {PRICE}\\nStatus: {STATUS}",
-    "payment": "💳 <b>INSTRUKSI PEMBAYARAN</b>\\nOrder: {ORDER_ID}\\nTotal: {PRICE}\\nSilakan selesaikan pembayaran sesuai instruksi QRIS.",
-    "paid": "✅ <b>PEMBAYARAN BERHASIL</b>\\nOrder: {ORDER_ID}\\nProduk: {PRODUCT_NAME}\\nTotal: {PRICE}\\nStatus: {STATUS}",
-    "pending": "⏳ <b>PEMBAYARAN PENDING</b>\\nOrder: {ORDER_ID}\\nStatus: {STATUS}",
-    "failed": "❌ <b>PEMBAYARAN GAGAL</b>\\nOrder: {ORDER_ID}\\nStatus: {STATUS}",
-    "testi": "⭐ <b>TESTIMONIAL</b>\\nTerima kasih telah order di Xuan File Share!",
-    "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\\n[Tulis pesan broadcast di sini]",
+    "welcome": "Halo, {FIRST_NAME}! ✨\n━━━━━━━━━━━━━━━━━━━━\nSilakan lanjut ke menu untuk melihat katalog VIP 🛍️\n━━━━━━━━━━━━━━━━━━━━\nEnjoy ya! 💗",
+    "listvip": "🛍️ <b>LIST VIP</b>\nPilih produk yang ingin kamu pesan.",
+    "help": "ℹ️ <b>HELP CENTER</b>\nGunakan menu bot untuk melihat layanan yang tersedia.",
+    "about": "✨ <b>ABOUT XUAN FILE SHARE</b>\nLayanan digital Xuan File Share.",
+    "order": "📦 <b>INFORMASI ORDER</b>\nOrder: {ORDER_ID}\nProduk: {PRODUCT_NAME}\nTotal: {PRICE}\nStatus: {STATUS}",
+    "payment": "💳 <b>INSTRUKSI PEMBAYARAN</b>\nOrder: {ORDER_ID}\nTotal: {PRICE}\nSilakan selesaikan pembayaran sesuai instruksi QRIS.",
+    "paid": "✅ <b>PEMBAYARAN BERHASIL</b>\nOrder: {ORDER_ID}\nProduk: {PRODUCT_NAME}\nTotal: {PRICE}\nStatus: {STATUS}",
+    "pending": "⏳ <b>PEMBAYARAN PENDING</b>\nOrder: {ORDER_ID}\nStatus: {STATUS}",
+    "failed": "❌ <b>PEMBAYARAN GAGAL</b>\nOrder: {ORDER_ID}\nStatus: {STATUS}",
+    "testi": "⭐ <b>TESTIMONIAL</b>\nTerima kasih telah order di Xuan File Share!",
+    "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\n[Tulis pesan broadcast di sini]",
 }
 LABELS = {
     "welcome":"WELCOME TEXT", "listvip":"LIST VIP TEXT", "help":"HELP TEXT",
@@ -159,7 +159,7 @@ async def _begin(update, context, key):
         return
     context.user_data[SESSION_KEY] = {"key":key, "admin_id":update.effective_user.id}
     await update.effective_message.reply_text(
-        f"<b>{LABELS[key]}</b>\\n\\nTeks saat ini:\\n{get_text(key)}\\n\\nSilakan kirim teks baru. Format HTML Telegram didukung. Kirim /cancel untuk membatalkan.",
+        f"<b>{LABELS[key]}</b>\n\nTeks saat ini:\n{get_text(key)}\n\nSilakan kirim teks baru. Format HTML Telegram didukung. Kirim /cancel untuk membatalkan.",
         parse_mode=ParseMode.HTML,
         reply_markup=_kb([[("CANCEL","cancel")]])
     )
@@ -188,7 +188,7 @@ async def list_command(update, context):
         await update.effective_message.reply_text("⛔ Khusus admin melalui chat pribadi.")
         return
     lines = [f"• {LABELS[k]} — {'CUSTOM' if get_text(k) != DEFAULTS[k] else 'DEFAULT'}" for k in DEFAULTS]
-    await update.effective_message.reply_text("📝 <b>SET TXT MANAGEMENT</b>\\n" + "\\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_kb([[("OPEN SET TXT","menu")]]))
+    await update.effective_message.reply_text("📝 <b>SET TXT MANAGEMENT</b>\n" + "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_kb([[("OPEN SET TXT","menu")]]))
 
 async def cancel_command(update, context):
     if context.user_data.pop(SESSION_KEY, None):
@@ -207,13 +207,13 @@ async def text_input(update, context):
     try:
         validate_text(value)
     except ValueError as exc:
-        await update.effective_message.reply_text(f"❌ {html.escape(str(exc))}\\nSilakan kirim ulang teks atau /cancel.")
+        await update.effective_message.reply_text(f"❌ {html.escape(str(exc))}\nSilakan kirim ulang teks atau /cancel.")
         return
     key = pending["key"]
     set_text(key, value)
     context.user_data.pop(SESSION_KEY, None)
     await update.effective_message.reply_text(
-        f"✅ <b>{LABELS[key]} BERHASIL DIPERBARUI!</b>\\nTeks baru berhasil disimpan dan akan digunakan pada pemanggilan template berikutnya.",
+        f"✅ <b>{LABELS[key]} BERHASIL DIPERBARUI!</b>\nTeks baru berhasil disimpan dan akan digunakan pada pemanggilan template berikutnya.",
         parse_mode=ParseMode.HTML
     )
 
@@ -225,9 +225,9 @@ async def callback(update, context):
     await q.answer()
     action = q.data[len(PREFIX):]
     if action == "menu":
-        await q.edit_message_text("<b>📝 SET TXT MANAGEMENT</b>\\nPilih template:", reply_markup=_menu(), parse_mode=ParseMode.HTML)
+        await q.edit_message_text("<b>📝 SET TXT MANAGEMENT</b>\nPilih template:", reply_markup=_menu(), parse_mode=ParseMode.HTML)
     elif action == "panel":
-        await q.edit_message_text("<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\\nPilih modul.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MAIN MENU", callback_data="xap:home")]]), parse_mode=ParseMode.HTML)
+        await q.edit_message_text("<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\nPilih modul.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MAIN MENU", callback_data="xap:home")]]), parse_mode=ParseMode.HTML)
     elif action == "cancel":
         context.user_data.pop(SESSION_KEY, None)
         await q.edit_message_text("Pengeditan teks dibatalkan.", reply_markup=_menu())
@@ -238,17 +238,17 @@ async def callback(update, context):
             return
         context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id}
         current = get_text(key)
-        await q.edit_message_text(f"<b>{LABELS[key]}</b>\\n\\n<pre>{html.escape(current[:3500])}</pre>", reply_markup=_kb([[("EDIT TEXT","edit:"+key)],[("BACK","menu"),("CANCEL","cancel")]]), parse_mode=ParseMode.HTML)
+        await q.edit_message_text(f"<b>{LABELS[key]}</b>\n\n<pre>{html.escape(current[:3500])}</pre>", reply_markup=_kb([[("EDIT TEXT","edit:"+key)],[("BACK","menu"),("CANCEL","cancel")]]), parse_mode=ParseMode.HTML)
     elif action.startswith("edit:"):
         key = action.split(":",1)[1]
         if key not in DEFAULTS:
             await q.edit_message_text("Template tidak dikenal.", reply_markup=_menu())
             return
         context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id}
-        await q.edit_message_text(f"Silakan kirim teks baru untuk <b>{LABELS[key]}</b>.\\n/cancel untuk membatalkan.", parse_mode=ParseMode.HTML, reply_markup=_kb([[("CANCEL","cancel")]]))
+        await q.edit_message_text(f"Silakan kirim teks baru untuk <b>{LABELS[key]}</b>.\n/cancel untuk membatalkan.", parse_mode=ParseMode.HTML, reply_markup=_kb([[("CANCEL","cancel")]]))
     elif action == "all":
-        lines = [f"<b>{LABELS[k]}</b>\\n<pre>{html.escape(get_text(k)[:250])}</pre>" for k in DEFAULTS]
-        await q.edit_message_text("\\n\\n".join(lines)[:3900], parse_mode=ParseMode.HTML, reply_markup=_kb([[("BACK","menu")]]))
+        lines = [f"<b>{LABELS[k]}</b>\n<pre>{html.escape(get_text(k)[:250])}</pre>" for k in DEFAULTS]
+        await q.edit_message_text("\n\n".join(lines)[:3900], parse_mode=ParseMode.HTML, reply_markup=_kb([[("BACK","menu")]]))
     elif action == "reset":
         reset_all()
         context.user_data.pop(SESSION_KEY, None)
