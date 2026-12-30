@@ -502,6 +502,9 @@ async def product_callback(update, context):
     if not _private_owner(query):
         await query.answer("Aksi ini hanya berlaku di chat pribadi admin.", show_alert=True)
         return
+    if context.user_data.get("set_txt_pending"):
+        await query.answer("Batalkan sesi SET TXT terlebih dahulu.", show_alert=True)
+        return
     payload = query.data[len(PREFIX):].split(":")
     action = payload[0]
     await query.answer()
