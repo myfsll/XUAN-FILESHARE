@@ -231,7 +231,7 @@ async def panel_callback(update,context):
     elif action=="rate":
         context.user_data["cashback_rate_input"]=True;await q.message.reply_text("Kirim 10 (persentase), percentage 10, atau fixed 2000.")
     elif action in {"minimum","maximum","minbalance","use"}:
-        context.user_data["cashback_setting_input"]=action;await q.message.reply_text("Kirim nominal rupiah; USE: ON/OFF; EXPIRY dalam hari (0 = tanpa kedaluwarsa).")
+        context.user_data["cashback_setting_input"]=action;await q.message.reply_text("Kirim nominal rupiah; USE: ON/OFF.")
     elif action in {"add","deduct","user"}:
         context.user_data["cashback_admin_input"]=action;await q.message.reply_text("Kirim USER_ID NOMINAL ALASAN (untuk USER cukup USER_ID).")
     elif action=="back":
