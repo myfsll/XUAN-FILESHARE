@@ -9,7 +9,7 @@ import sin_fileshare_db as db
 log=logging.getLogger("xuan-cashback")
 PREFIX="xcash:"
 DEFAULTS={"enabled":"OFF","use_enabled":"ON","kind":"PERCENTAGE","rate":"0","fixed":"0",
-"minimum_purchase":"0","maximum_per_order":"0","minimum_balance":"0","expiry_days":"0"}
+"minimum_purchase":"0","maximum_per_order":"0","minimum_balance":"0"}
 
 def init_db():
     db.init_db()
@@ -80,7 +80,7 @@ def calculate_earned(base):
     if base<int(setting("minimum_purchase")):return 0
     amount=int(setting("fixed")) if setting("kind")=="FIXED" else base*int(setting("rate"))//100
     cap=int(setting("maximum_per_order"))
-    return max(0,min(amount,cap) if cap>0 else amount)
+    amount=min(amount,base)\n    return max(0,min(amount,cap) if cap>0 else amount)
 def apply_earned(order_id):
     """Award only for an already verified paid order, exactly once per order_ref."""
     init_db()
@@ -230,7 +230,7 @@ async def panel_callback(update,context):
     elif action=="history":await admin_history_cmd(update,context)
     elif action=="rate":
         context.user_data["cashback_rate_input"]=True;await q.message.reply_text("Kirim 10 (persentase), percentage 10, atau fixed 2000.")
-    elif action in {"minimum","maximum","minbalance","expiry","use"}:
+    elif action in {"minimum","maximum","minbalance","use"}:
         context.user_data["cashback_setting_input"]=action;await q.message.reply_text("Kirim nominal rupiah; USE: ON/OFF; EXPIRY dalam hari (0 = tanpa kedaluwarsa).")
     elif action in {"add","deduct","user"}:
         context.user_data["cashback_admin_input"]=action;await q.message.reply_text("Kirim USER_ID NOMINAL ALASAN (untuk USER cukup USER_ID).")
@@ -250,7 +250,7 @@ async def input_handler(update,context):
                 configure("use_enabled",value)
             else:
                 if not raw.isdigit():raise ValueError("Masukkan bilangan bulat non-negatif.")
-                key={"minimum":"minimum_purchase","maximum":"maximum_per_order","minbalance":"minimum_balance","expiry":"expiry_days"}[setting_action]
+                key={"minimum":"minimum_purchase","maximum":"maximum_per_order","minbalance":"minimum_balance"}[setting_action]
                 configure(key,int(raw))
             await update.effective_message.reply_text("Pengaturan cashback diperbarui.")
         except ValueError as e:await update.effective_message.reply_text(html.escape(str(e)))
