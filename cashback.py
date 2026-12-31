@@ -36,6 +36,37 @@ def init_db():
         cols={x["name"] for x in c.execute("PRAGMA table_info(cashback_reservations)")}
         for col in ("balance_before","balance_after"):
             if col not in cols:c.execute(f"ALTER TABLE cashback_reservations ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+        # Rows created by older releases already deducted the wallet at checkout.
+        # Keep that behavior only for those legacy reservations during settlement/release.
+        if "reservation_mode" not in cols:
+            c.execute("ALTER TABLE cashback_reservations ADD COLUMN reservation_mode TEXT NOT NULL DEFAULT 'LEGACY_DEDUCTED'")
+        c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_cashback_used_order
+                     ON cashback_ledger(order_id) WHERE order_id IS NOT NULL AND kind='USED'""")
+        # One-time safe migration: old releases deducted at checkout. Restore only
+        # legacy RESERVED orders that are not already PAID; mark them deferred so
+        # they remain reserved without reducing the wallet and cannot be restored twice.
+        tables={x["name"] for x in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "district_orders" in tables:
+            legacy=c.execute("""SELECT r.* FROM cashback_reservations r
+                                WHERE r.state='RESERVED' AND r.reservation_mode='LEGACY_DEDUCTED'""").fetchall()
+            paid_states={"paid","preparing","delivering","delivery_failed","completed"}
+            for r in legacy:
+                order=c.execute("SELECT status FROM district_orders WHERE order_ref=?",(str(r["order_id"]),)).fetchone()
+                if order and str(order["status"]).lower() in paid_states:
+                    continue
+                before=_wallet(c,r["user_id"])
+                after=before+int(r["amount"])
+                c.execute("UPDATE cashback_wallets SET balance=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",
+                          (after,int(r["user_id"])))
+                c.execute("""INSERT OR IGNORE INTO cashback_ledger
+                             (user_id,order_id,kind,amount,balance_before,balance_after,description)
+                             VALUES(?,?,'REFUND_REVERSAL',?,?,?,?)""",
+                          (int(r["user_id"]),str(r["order_id"]),int(r["amount"]),before,after,
+                           "Pemulihan reservasi cashback lama saat migrasi ke deferred settlement"))
+                c.execute("""UPDATE cashback_reservations SET reservation_mode='DEFERRED',
+                             balance_before=?,balance_after=? WHERE order_id=? AND state='RESERVED'
+                             AND reservation_mode='LEGACY_DEDUCTED'""",
+                          (after,after,str(r["order_id"])))
         for k,v in DEFAULTS.items():c.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)",("cashback_"+k,v))
 
 def setting(k):return db.get_setting("cashback_"+k,DEFAULTS[k])
@@ -71,7 +102,14 @@ def manual_change(admin_id,uid,amount,kind,reason):
     if not reason:raise ValueError("Alasan perubahan wajib diisi.")
     with db.connection() as c:
         before=_wallet(c,uid)
-        if kind=="ADMIN_DEDUCT" and before<amount:raise ValueError("Saldo pengguna tidak mencukupi.")
+        if kind=="ADMIN_DEDUCT":
+            reserved=int(c.execute(
+                """SELECT COALESCE(SUM(amount),0) FROM cashback_reservations
+                   WHERE user_id=? AND state='RESERVED' AND reservation_mode='DEFERRED'""",
+                (uid,),
+            ).fetchone()[0] or 0)
+            if before-reserved<amount:
+                raise ValueError("Saldo tersedia tidak mencukupi; sebagian saldo sedang direservasi untuk order aktif.")
         after=before+amount if kind=="ADMIN_ADD" else before-amount
         c.execute("UPDATE cashback_wallets SET balance=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",(after,uid))
         c.execute("INSERT INTO cashback_ledger(user_id,kind,amount,balance_before,balance_after,description,admin_id) VALUES(?,?,?,?,?,?,?)",(uid,kind,amount,before,after,reason,int(admin_id)))
@@ -100,27 +138,70 @@ def apply_earned(order_id):
         if not claimed:return 0,_wallet(c,uid)
         c.execute("UPDATE cashback_wallets SET balance=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",(after,uid))
     return amount,after
-def finalize_reservation(order_id):
-    init_db()
-    with db.connection() as c:
+def finalize_reservation(order_id, conn=None):
+    """Deduct a deferred reservation exactly once, and only for a verified PAID order.
+
+    Legacy reservations are already deducted and are only marked USED; new reservations
+    deduct the wallet here in the same transaction as the order's PAID transition.
+    """
+    if conn is None:
+        init_db()
+    def _finalize(c):
+        order=c.execute("SELECT status FROM district_orders WHERE order_ref=?",(str(order_id),)).fetchone()
+        if not order or str(order["status"]).lower() not in {"paid","preparing","delivering","delivery_failed","completed"}:
+            return None
         r=c.execute("SELECT * FROM cashback_reservations WHERE order_id=? AND state='RESERVED'",(str(order_id),)).fetchone()
         if not r:return None
         current=_wallet(c,r["user_id"])
-        c.execute("""INSERT INTO cashback_ledger(user_id,order_id,kind,amount,balance_before,balance_after,description)
-          VALUES(?,?,'USED',?,?,?,?)""",(r["user_id"],str(order_id),r["amount"],current+int(r["amount"]),current,"Cashback digunakan pada pembayaran VIP"))
-        c.execute("UPDATE cashback_reservations SET state='USED' WHERE order_id=? AND state='RESERVED'",(str(order_id),))
-        return int(r["amount"]),int(r["balance_after"])
-def release_reservation(order_id,reason="Order gagal atau kedaluwarsa"):
-    init_db()
+        amount=int(r["amount"])
+        mode=str(r["reservation_mode"] or "LEGACY_DEDUCTED")
+        if mode=="DEFERRED":
+            changed=c.execute(
+                "UPDATE cashback_wallets SET balance=balance-?,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND balance>=?",
+                (amount,int(r["user_id"]),amount),
+            ).rowcount
+            if not changed:
+                raise ValueError("Saldo cashback tidak mencukupi saat settlement order PAID.")
+            after=current-amount
+            before=current
+        else:
+            # Old releases deducted at reservation time; do not deduct a second time.
+            before=current+amount
+            after=current
+        claimed=c.execute("""UPDATE cashback_reservations SET state='USED',balance_before=?,balance_after=?
+                             WHERE order_id=? AND state='RESERVED'""",
+                          (before,after,str(order_id))).rowcount
+        if not claimed:return None
+        c.execute("""INSERT OR IGNORE INTO cashback_ledger
+                     (user_id,order_id,kind,amount,balance_before,balance_after,description)
+                     VALUES(?,?,'USED',?,?,?,?)""",
+                  (int(r["user_id"]),str(order_id),amount,before,after,"Cashback digunakan pada pembayaran VIP"))
+        return amount,after
+    if conn is not None:
+        return _finalize(conn)
     with db.connection() as c:
+        return _finalize(c)
+
+def release_reservation(order_id,reason="Order gagal atau kedaluwarsa",conn=None):
+    """Release an unpaid reservation without changing wallet balance for new orders."""
+    if conn is None:
+        init_db()
+    def _release(c):
         r=c.execute("SELECT * FROM cashback_reservations WHERE order_id=? AND state='RESERVED'",(str(order_id),)).fetchone()
         if not r:return False
-        before=_wallet(c,r["user_id"]);after=before+int(r["amount"])
-        c.execute("UPDATE cashback_wallets SET balance=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",(after,r["user_id"]))
-        c.execute("""INSERT INTO cashback_ledger(user_id,order_id,kind,amount,balance_before,balance_after,description)
-          VALUES(?,?,'REFUND_REVERSAL',?,?,?,?)""",(r["user_id"],str(order_id),r["amount"],before,after,str(reason)))
-        c.execute("UPDATE cashback_reservations SET state='RELEASED' WHERE order_id=? AND state='RESERVED'",(str(order_id),))
-        return True
+        if str(r["reservation_mode"] or "LEGACY_DEDUCTED")!="DEFERRED":
+            # Only legacy reservations had their wallet deducted during checkout.
+            before=_wallet(c,r["user_id"]);after=before+int(r["amount"])
+            c.execute("UPDATE cashback_wallets SET balance=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?",(after,r["user_id"]))
+            c.execute("""INSERT OR IGNORE INTO cashback_ledger(user_id,order_id,kind,amount,balance_before,balance_after,description)
+                         VALUES(?,?,'REFUND_REVERSAL',?,?,?,?)""",
+                      (r["user_id"],str(order_id),r["amount"],before,after,str(reason)))
+        changed=c.execute("UPDATE cashback_reservations SET state='RELEASED' WHERE order_id=? AND state='RESERVED'",(str(order_id),)).rowcount
+        return bool(changed)
+    if conn is not None:
+        return _release(conn)
+    with db.connection() as c:
+        return _release(c)
 async def notify_order(application,order_id):
     """Send earned/used notices once; failed sends remain retryable."""
     init_db()

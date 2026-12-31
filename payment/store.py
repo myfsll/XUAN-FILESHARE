@@ -74,7 +74,7 @@ def get_payment_by_ref(order_ref):
 def update_payment_status(trx_id, gateway_data, delivery_id=None):
     """Apply a verified gateway status once; paid is terminal and never downgraded."""
     status = str(gateway_data.get("status") or "").lower()
-    if status not in {"pending", "paid", "expired"}:
+    if status not in {"pending", "paid", "expired", "failed", "cancelled", "unpaid"}:
         return False
     with connection() as conn:
         order = conn.execute(

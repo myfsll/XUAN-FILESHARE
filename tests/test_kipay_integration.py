@@ -104,6 +104,13 @@ class KipayPaymentStoreTests(unittest.TestCase):
         ))
         self.assertEqual(store.get_payment_by_trx("SBX-TEST-001")["status"], "paid")
 
+    def test_verified_failure_statuses_are_persisted(self):
+        store.create_payment_order("SINTEST-FAIL", 42, 10000, self._gateway_response())
+        self.assertTrue(store.update_payment_status(
+            "SBX-TEST-001", {"status": "failed", "amount": 10123}
+        ))
+        self.assertEqual(store.get_payment_by_trx("SBX-TEST-001")["status"], "failed")
+
     def test_unknown_transaction_is_not_updated(self):
         self.assertFalse(store.update_payment_status(
             "SBX-UNKNOWN", {"status": "paid", "amount": 100}

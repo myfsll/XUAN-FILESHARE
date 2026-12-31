@@ -468,10 +468,23 @@ def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expecte
             import cashback as cashback_service
             if cashback_service.setting("enabled") != "ON" or cashback_service.setting("use_enabled") != "ON":
                 raise ValueError("Penggunaan cashback sedang tidak aktif.")
-            wallet = conn.execute("SELECT balance FROM cashback_wallets WHERE user_id=?", (int(user_id),)).fetchone()
-            available = int(wallet["balance"]) if wallet else 0
-            if available < int(cashback_service.setting("minimum_balance")) or available < cashback_amount:
-                raise ValueError("Saldo cashback tidak mencukupi.")
+            # Reserve without touching the wallet. The no-op conditional UPDATE obtains
+            # SQLite's write lock before checking other active reservations, preventing
+            # two concurrent checkouts from pledging the same cashback balance.
+            conn.execute("INSERT OR IGNORE INTO cashback_wallets(user_id,balance) VALUES(?,0)", (int(user_id),))
+            conn.execute("UPDATE cashback_wallets SET updated_at=updated_at WHERE user_id=?", (int(user_id),))
+            available = conn.execute(
+                """SELECT w.balance-COALESCE((
+                       SELECT SUM(r.amount) FROM cashback_reservations r
+                       WHERE r.user_id=w.user_id AND r.state='RESERVED'
+                         AND r.reservation_mode='DEFERRED'
+                   ),0) AS available
+                   FROM cashback_wallets w WHERE w.user_id=?""",
+                (int(user_id),),
+            ).fetchone()
+            available_amount = int(available["available"] or 0) if available else 0
+            if available_amount < int(cashback_service.setting("minimum_balance")) or available_amount < cashback_amount:
+                raise ValueError("Saldo cashback tidak mencukupi atau sedang direservasi oleh order lain.")
         order_ref = "SD-" + secrets.token_hex(5).upper()
         total = payable - cashback_amount
         conn.execute(
@@ -483,11 +496,14 @@ def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expecte
         )
         if cashback_amount:
             wallet_before = int(conn.execute("SELECT balance FROM cashback_wallets WHERE user_id=?", (int(user_id),)).fetchone()["balance"])
-            wallet_after = wallet_before - cashback_amount
-            deducted = conn.execute("UPDATE cashback_wallets SET balance=balance-?,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND balance>=?", (cashback_amount,int(user_id),cashback_amount)).rowcount
-            if not deducted:
-                raise ValueError("Saldo cashback berubah. Silakan ulangi checkout.")
-            conn.execute("INSERT INTO cashback_reservations(order_id,user_id,amount,balance_before,balance_after,state) VALUES(?,?,?,?,?,?)", (order_ref,int(user_id),cashback_amount,wallet_before,wallet_after,"RESERVED"))
+            reserved = conn.execute(
+                """INSERT INTO cashback_reservations(
+                       order_id,user_id,amount,balance_before,balance_after,state,reservation_mode
+                   ) VALUES(?,?,?,?,?,'RESERVED','DEFERRED')""",
+                (order_ref,int(user_id),cashback_amount,wallet_before,wallet_before),
+            ).rowcount
+            if not reserved:
+                raise ValueError("Cashback gagal direservasi. Silakan ulangi checkout.")
         for product, qty in items:
             if product["stock"] != -1:
                 reserved = conn.execute(
@@ -634,22 +650,22 @@ def cancel_order(order_ref, user_id):
 
 
 def mark_payment_failed(order_ref, note=""):
+    import cashback
+    cashback.init_db()
     with db.connection() as conn:
         row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
-        if not row or row["status"] not in {"creating_payment", "cancellation_requested"}:
+        if not row or row["status"] not in {"creating_payment", "awaiting_payment", "cancellation_requested"}:
             return False
         conn.execute("UPDATE district_orders SET status='payment_failed',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
         _release_reserved_stock(conn, order_ref)
         _event(conn, order_ref, "payment_failed", note or "Pembuatan invoice gagal.")
-    try:
-        import cashback
-        cashback.release_reservation(str(order_ref), note or "Pembuatan invoice gagal")
-    except Exception:
-        logger.exception("Could not release cashback reservation for %s", order_ref)
+        cashback.release_reservation(str(order_ref), note or "Pembayaran gagal", conn=conn)
     return True
 
 
 def mark_expired(order_ref):
+    import cashback
+    cashback.init_db()
     with db.connection() as conn:
         row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
         if not row or row["status"] not in {"awaiting_payment", "cancellation_requested"}:
@@ -657,15 +673,15 @@ def mark_expired(order_ref):
         conn.execute("UPDATE district_orders SET status='expired',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
         _release_reserved_stock(conn, order_ref)
         _event(conn, order_ref, "expired", "Invoice kedaluwarsa.")
-    try:
-        import cashback
-        cashback.release_reservation(str(order_ref), "Invoice KiPay kedaluwarsa")
-    except Exception:
-        logger.exception("Could not release cashback reservation for expired order %s", order_ref)
+        cashback.release_reservation(str(order_ref), "Invoice KiPay kedaluwarsa", conn=conn)
     return True
 
 
 def mark_paid(order_ref):
+    """Apply the verified PAID transition and settle reserved cashback atomically."""
+    # Ensure wallet/reservation schema exists before opening the order transaction.
+    import cashback
+    cashback.init_db()
     process_cashback = False
     with db.connection() as conn:
         row = conn.execute("SELECT * FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
@@ -675,24 +691,32 @@ def mark_paid(order_ref):
             process_cashback = True
         else:
             changed = conn.execute(
-                "UPDATE district_orders SET status='paid',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE order_ref=? AND status NOT IN ('paid','preparing','delivering','delivery_failed','completed','cancelled','expired')",
+                """UPDATE district_orders SET status='paid',paid_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
+                   WHERE order_ref=? AND status NOT IN ('paid','preparing','delivering','delivery_failed','completed','cancelled','expired')""",
                 (str(order_ref),),
             ).rowcount == 1
             if not changed:
                 return False
             if row["voucher_code"]:
                 conn.execute("UPDATE district_vouchers SET used_count=used_count+1 WHERE code=?", (row["voucher_code"],))
-            _event(conn, order_ref, "paid", "Pembayaran terverifikasi oleh KiPay.")
-            conn.execute("UPDATE district_orders SET status='preparing',updated_at=CURRENT_TIMESTAMP WHERE order_ref=?", (str(order_ref),))
+            _event(conn, order_ref, "paid", "Pembayaran terverifikasi oleh gateway.")
+            conn.execute("UPDATE district_orders SET status='preparing',updated_at=CURRENT_TIMESTAMP WHERE order_ref=? AND status='paid'", (str(order_ref),))
             _event(conn, order_ref, "preparing", "Sistem menyiapkan akses produk.")
             process_cashback = True
+        if process_cashback:
+            # Settlement uses this same SQLite transaction as the PAID state transition.
+            try:
+                import cashback
+                cashback.finalize_reservation(str(order_ref), conn=conn)
+            except Exception:
+                logger.exception("Atomic cashback settlement failed for verified paid order %s", order_ref)
+                raise
     if process_cashback:
         try:
             import cashback
-            cashback.finalize_reservation(str(order_ref))
             cashback.apply_earned(str(order_ref))
         except Exception:
-            logger.exception("Cashback processing failed for verified paid order %s", order_ref)
+            logger.exception("Cashback earning failed for verified paid order %s", order_ref)
     return True
 
 async def refresh_order_payment(application, order_ref):
@@ -718,7 +742,7 @@ async def refresh_order_payment(application, order_ref):
     if str(latest.get("note") or "") != str(order_ref):
         raise KipayError("Referensi order dari KiPay tidak cocok; status pesanan tidak diubah.")
     status = str(latest.get("status") or "").lower()
-    if status not in {"pending", "paid", "expired"}:
+    if status not in {"pending", "paid", "expired", "failed", "cancelled", "unpaid"}:
         raise KipayError("Status transaksi dari KiPay tidak dikenali.")
     changed = payment_store.update_payment_status(payment["trx_id"], latest)
     if status == "paid":
@@ -746,8 +770,10 @@ async def refresh_order_payment(application, order_ref):
                 logger.exception("Testimonial publication failed after payment refresh for %s", order_ref)
             if order["status"] != "completed":
                 await deliver_paid_order(application, order_ref)
-    elif status == "expired" and changed:
+    elif status == "expired":
         mark_expired(order_ref)
+    elif status in {"failed", "cancelled", "unpaid"}:
+        mark_payment_failed(order_ref, f"KiPay mengonfirmasi status {status.upper()}.")
     return get_order(order_ref)
 
 
