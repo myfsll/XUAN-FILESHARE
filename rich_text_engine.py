@@ -307,7 +307,15 @@ def _rich_block_to_html(block):
         rows = [row + [""] * (width - len(row)) for row in rows]
         headers = rows[0]
         caption = _rich_text_to_html(block.get("caption"))
-        table = build_table(headers, rows[1:])
+        # Keep template placeholders intact inside cells so render_text()
+        # can substitute them later (e.g. {CASHBACK_BALANCE}).
+        longest_token = max(
+            (len(token) for row in rows for cell in row
+             for token in re.findall(r"\{[A-Z0-9_]+\}|\S+", cell)),
+            default=7,
+        )
+        table_width = min(100, max(38, longest_token * len(headers) + 3 * len(headers) + 1))
+        table = build_table(headers, rows[1:], max_width=table_width)
         return (caption + "\n" if caption else "") + table + "\n\n"
     if kind in {"paragraph", "footer", "heading", "pre", "pullquote"}:
         content = _rich_text_to_html(block.get("text", ""))
