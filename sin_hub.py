@@ -74,10 +74,7 @@ async def template_page(update, context, key, markup, info=None, extra=""):
         return await show(update, context, banner, text + extra, markup)
     # Telegram native articles cannot be edited with editMessageText/Caption.
     sent = await set_txt.send_template_message(
-        context.bot, user.id, key, user, info, None if extra else markup, banner_key=banner)
-    if extra:
-        sent = await context.bot.send_message(chat_id=user.id, text=extra.strip(),
-                                              parse_mode="HTML", reply_markup=markup)
+        context.bot, user.id, key, user, info, markup, banner_key=banner, extra=extra)
     q = update.callback_query
     if q and not invoice_message(user.id, q.message.message_id):
         try:
@@ -225,8 +222,7 @@ async def catalog(update, context, mode, index):
                  [action("Lanjut checkout", "bulk:checkout", "success")]]
     rows += navigation(refresh=f"hub:{mode}:{page}")
     if not bulk:
-        note = "Periksa foto sampel dan konfirmasi harga sebelum membayar." if products else "Belum ada produk aktif."
-        return await template_page(update, context, "listvip", InlineKeyboardMarkup(rows), extra="\n\n" + note)
+        return await template_page(update, context, "listvip", InlineKeyboardMarkup(rows))
     await show(update, context, "bulkvip", text, InlineKeyboardMarkup(rows))
 
 
