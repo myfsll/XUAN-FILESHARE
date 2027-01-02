@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from rich_text_engine import entities_to_html, entities_json, message_to_html, serialize_entities
+from rich_text_engine import (entities_to_html, entities_json, message_to_html, serialize_entities, rich_message_to_html, get_rich_message_payload)
 
 
 class RichTextEngineTests(unittest.TestCase):
@@ -55,6 +55,40 @@ class RichTextEngineTests(unittest.TestCase):
         self.assertIn("┌", rendered)
         self.assertIn("VIP", rendered)
         self.assertIn("Rp10.000", rendered)
+
+    def test_native_telegram_article_table_block_is_rendered(self):
+        payload = {
+            "blocks": [
+                {"type": "heading", "size": 2, "text": "Welcome {NAME}"},
+                {"type": "paragraph", "text": "Account information"},
+                {"type": "table", "is_bordered": True, "cells": [
+                    [{"text": "USER ID", "is_header": True}, {"text": "{ID}", "is_header": True}],
+                    [{"text": "STATUS"}, {"text": "{VIP_COUNT} VIP"}],
+                    [{"text": "SALDO"}, {"text": "Rp{CASHBACK_BALANCE}"}],
+                ]},
+            ]
+        }
+        rendered = rich_message_to_html(payload)
+        self.assertIn("<b>Welcome {NAME}</b>", rendered)
+        self.assertIn("<pre>", rendered)
+        self.assertIn("USER ID", rendered)
+        self.assertIn("{CASHBACK_BALANCE}", rendered)
+
+    def test_native_article_custom_emoji_keeps_alternative_and_id(self):
+        payload = {"blocks": [{"type": "paragraph", "text": [
+            {"type": "bold", "text": "WELCOME "},
+            {"type": "custom_emoji", "custom_emoji_id": "5368324170671202286",
+             "alternative_text": "❗"},
+        ]}]}
+        with patch.dict(os.environ, {"SIN_HUB_ENABLE_PREMIUM_MESSAGE_EMOJI": "1"}):
+            rendered = rich_message_to_html(payload)
+        self.assertIn('<tg-emoji emoji-id="5368324170671202286">❗</tg-emoji>', rendered)
+
+    def test_native_article_payload_is_read_from_ptb_api_kwargs(self):
+        message = SimpleNamespace(api_kwargs={"rich_message": {"blocks": [
+            {"type": "table", "cells": [[{"text": "A"}], [{"text": "B"}]]}
+        ]}})
+        self.assertEqual(get_rich_message_payload(message), message.api_kwargs["rich_message"])
 
     def test_plain_text_is_html_escaped(self):
         self.assertEqual(message_to_html("<not-a-tag>"), "&lt;not-a-tag&gt;")
