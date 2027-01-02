@@ -292,11 +292,16 @@ async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new_message user_id=%s chat_id=%s", user_id, chat_id)
     try:
-        sent = await context.bot.send_message(
+        sent = await set_txt.send_template_message(
+            context.bot,
             chat_id=chat_id,
-            text=welcome_text,
+            key="welcome",
+            user=user,
+            context={
+                "vip_count": str(vip_count),
+                "cashback_balance": format(cashback_balance, ",").replace(",", "."),
+            },
             reply_markup=keyboard,
-            parse_mode=ParseMode.HTML,
         )
     except Exception as exc:
         logger.exception(
