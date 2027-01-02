@@ -113,7 +113,11 @@ def reset_all():
         conn.executemany(
             """INSERT INTO settings(key,value) VALUES(?,?)
                ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
-            [("txt_" + key, value) for key, value in DEFAULTS.items()],
+            [
+                item
+                for key, value in DEFAULTS.items()
+                for item in (("txt_" + key, value), ("txt_entities_" + key, "[]"))
+            ],
         )
 
 class _HTMLValidator(HTMLParser):
