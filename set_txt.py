@@ -290,13 +290,13 @@ async def text_input(update, context):
         rich_html = message_to_html(value, entities)
         validate_text(rich_html)
     except ValueError as exc:
-        await message.reply_text(f"❌ {html.escape(str(exc))}\\nSilakan kirim ulang pesan atau /cancel.")
+        await message.reply_text(f"❌ {html.escape(str(exc))}\nSilakan kirim ulang pesan atau /cancel.")
         return
     key = pending["key"]
     pending["draft"] = rich_html
     pending["draft_entities"] = entities_json(entities)
     pending["created_at"] = time.time()
-    preview = f"<b>PREVIEW — {LABELS[key]}</b>\\n\\n{rich_html}\\n\\n<i>Perubahan belum disimpan.</i>"
+    preview = f"<b>PREVIEW — {LABELS[key]}</b>\n\n{rich_html}\n\n<i>Perubahan belum disimpan.</i>"
     try:
         await message.reply_text(
             preview,
@@ -332,7 +332,7 @@ async def callback(update, context):
             context.user_data.pop(SESSION_KEY, None)
             return
         context.user_data.pop(SESSION_KEY, None)
-        await q.edit_message_text(f"✅ <b>{LABELS[key]} BERHASIL DISIMPAN</b>\\nRich text, tautan, dan metadata custom emoji telah diterapkan.", parse_mode=ParseMode.HTML, reply_markup=_menu())
+        await q.edit_message_text(f"✅ <b>{LABELS[key]} BERHASIL DISIMPAN</b>\nRich text, tautan, dan metadata custom emoji telah diterapkan.", parse_mode=ParseMode.HTML, reply_markup=_menu())
     elif action == "menu":
         await q.edit_message_text("<b>📝 SET TXT MANAGEMENT</b>\nPilih template:", reply_markup=_menu(), parse_mode=ParseMode.HTML)
     elif action == "panel":
