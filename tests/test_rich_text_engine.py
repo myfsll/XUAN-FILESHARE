@@ -68,5 +68,26 @@ class RichTextEngineTests(unittest.TestCase):
         self.assertIn("Rp10.000", rendered)
 
 
+    def test_premium_emoji_in_article_and_table_render_together(self):
+        text = "👍\n| Item | Price |\n| --- | --- |\n| VIP | Rp10.000 |"
+        entities = [{"type": "custom_emoji", "offset": 0, "length": 2,
+                     "custom_emoji_id": "5368324170671202286"}]
+        with patch.dict(os.environ, {"SIN_HUB_ENABLE_PREMIUM_MESSAGE_EMOJI": "1"}):
+            rendered = message_to_html(text, entities)
+        self.assertIn("<tg-emoji emoji-id=", rendered)
+        self.assertIn("<pre>", rendered)
+        self.assertIn("Rp10.000", rendered)
+
+    def test_custom_emoji_inside_table_uses_unicode_fallback_and_keeps_table(self):
+        text = "| Emoji |\n| --- |\n| 👍 |"
+        entities = [{"type": "custom_emoji", "offset": 20, "length": 2,
+                     "custom_emoji_id": "5368324170671202286"}]
+        with patch.dict(os.environ, {"SIN_HUB_ENABLE_PREMIUM_MESSAGE_EMOJI": "1"}):
+            rendered = message_to_html(text, entities)
+        self.assertIn("<pre>", rendered)
+        self.assertIn("👍", rendered)
+        self.assertNotIn("<tg-emoji", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()
