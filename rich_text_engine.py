@@ -197,8 +197,8 @@ def message_to_html(text, entities=()):
                     item["offset"] = e_start - base
                     local.append(item)
             output.append(entities_to_html(prefix, local))
-        rendered = parse_pipe_table(table_text.rstrip("\\n"))
-        output.append(rendered + ("\\n" if table_text.endswith("\\n") else ""))
+        rendered = parse_pipe_table(table_text.rstrip("\n"))
+        output.append(rendered + ("\\n" if table_text.endswith("\n") else ""))
         cursor = end
     if cursor < len(text):
         suffix = text[cursor:]
