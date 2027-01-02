@@ -229,7 +229,7 @@ async def _begin(update, context, key):
         return
     context.user_data[SESSION_KEY] = {"key":key, "admin_id":update.effective_user.id, "created_at":time.time()}
     await update.effective_message.reply_text(
-        f"<b>{LABELS[key]}</b>\n\nTeks saat ini:\n<pre>{html.escape(get_text(key)[:3000])}</pre>\n\nSilakan kirim teks baru. Format HTML Telegram didukung. Kirim /cancel untuk membatalkan.",
+        f"<b>{LABELS[key]}</b>\n\nKonfigurasi lama tetap aktif sampai kamu menekan SAVE.\nKirim satu pesan Telegram dengan formatting, tautan, tabel, atau custom emoji. Bot akan menampilkan preview. Kirim /cancel untuk membatalkan.",
         parse_mode=ParseMode.HTML,
         reply_markup=_kb([[("CANCEL","cancel")]])
     )
@@ -354,7 +354,7 @@ async def callback(update, context):
             await q.edit_message_text("Template tidak dikenal.", reply_markup=_menu())
             return
         context.user_data[SESSION_KEY] = {"key":key,"admin_id":q.from_user.id,"created_at":time.time()}
-        await q.edit_message_text(f"Silakan kirim teks baru untuk <b>{LABELS[key]}</b>.\n/cancel untuk membatalkan.", parse_mode=ParseMode.HTML, reply_markup=_kb([[("CANCEL","cancel")]]))
+        await q.edit_message_text(f"Kirim satu pesan Telegram untuk <b>{LABELS[key]}</b>. Gunakan formatting Telegram, tautan, tabel, atau custom emoji. Bot akan menampilkan preview sebelum disimpan.\n/cancel untuk membatalkan.", parse_mode=ParseMode.HTML, reply_markup=_kb([[("CANCEL","cancel")]]))
     elif action == "all":
         await q.edit_message_text(
             "📝 <b>ALL TEXT TEMPLATES</b>\nSeluruh konfigurasi dikirim dalam pesan terpisah agar tidak terpotong.",
