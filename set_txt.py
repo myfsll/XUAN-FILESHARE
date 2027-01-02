@@ -22,7 +22,7 @@ PREFIX = "settxt:"
 MAX_TEXT = 4096
 
 DEFAULTS = {
-    "welcome": "Halo, {NAME}! ✨\n┌──────────────┬────────────────────┐\n│ USER ID      │ {ID}               │\n│ STATUS       │ {VIP_COUNT} VIP    │\n│ SALDO        │ Rp{CASHBACK_BALANCE} │\n└──────────────┴────────────────────┘\nᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️",
+    "welcome": "Halo, {NAME}! ✨\nSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️",
     "listvip": "🛍️ <b>LIST VIP</b>\nPilih produk yang ingin kamu pesan.",
     "help": "ℹ️ <b>HELP CENTER</b>\nGunakan menu bot untuk melihat layanan yang tersedia.",
     "about": "✨ <b>ABOUT XUAN FILE SHARE</b>\nLayanan digital Xuan File Share.",
@@ -34,6 +34,20 @@ DEFAULTS = {
     "testi": "⭐ <b>TESTIMONIAL</b>\nTerima kasih telah order di Xuan File Share!",
     "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\n{MESSAGE}",
 }
+DEFAULT_NATIVE_RICH_MESSAGES = {
+    "welcome": {
+        "blocks": [
+            {"type": "heading", "size": 2, "text": "WELCOME {NAME} ❗"},
+            {"type": "table", "is_bordered": True, "cells": [
+                [{"text": "👤 USER ID", "is_header": True}, {"text": "{ID}"}],
+                [{"text": "👥 STATUS", "is_header": True}, {"text": "{VIP_COUNT} VIP"}],
+                [{"text": "💎 SALDO", "is_header": True}, {"text": "Rp{CASHBACK_BALANCE}"}],
+            ]},
+            {"type": "paragraph", "text": "Silahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️"},
+        ]
+    }
+}
+
 LABELS = {
     "welcome":"WELCOME TEXT", "listvip":"LIST VIP TEXT", "help":"HELP TEXT",
     "about":"ABOUT TEXT", "order":"ORDER TEXT", "payment":"PAYMENT TEXT",
@@ -328,6 +342,9 @@ def get_native_rich_message(key):
         raise KeyError(key)
     raw = db.get_setting("txt_rich_" + key, "") or ""
     if not raw:
+        default_payload = DEFAULT_NATIVE_RICH_MESSAGES.get(key)
+        if default_payload is not None and get_text(key) == DEFAULTS[key]:
+            return default_payload
         return None
     import json
     try:
