@@ -1,6 +1,8 @@
 import json
+import os
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from rich_text_engine import entities_to_html, entities_json, message_to_html, serialize_entities
 
@@ -11,11 +13,18 @@ class RichTextEngineTests(unittest.TestCase):
             type="custom_emoji", offset=2, length=2,
             custom_emoji_id="5368324170671202286", url=None, language=None, user=None,
         )
-        rendered = entities_to_html("😀👍!", [entity])
+        with patch.dict(os.environ, {"SIN_HUB_ENABLE_PREMIUM_MESSAGE_EMOJI": "1"}):
+            rendered = entities_to_html("😀👍!", [entity])
         self.assertEqual(
             rendered,
             "😀<tg-emoji emoji-id=\"5368324170671202286\">👍</tg-emoji>!",
         )
+
+    def test_custom_emoji_falls_back_to_unicode_when_not_enabled(self):
+        entity = {"type": "custom_emoji", "offset": 0, "length": 2,
+                  "custom_emoji_id": "5368324170671202286"}
+        with patch.dict(os.environ, {"SIN_HUB_ENABLE_PREMIUM_MESSAGE_EMOJI": "0"}):
+            self.assertEqual(entities_to_html("👍", [entity]), "👍")
 
     def test_formatting_and_link_entities_are_preserved(self):
         entities = [
@@ -25,6 +34,15 @@ class RichTextEngineTests(unittest.TestCase):
         rendered = entities_to_html("Bold link", entities)
         self.assertIn("<b>Bold</b>", rendered)
         self.assertIn('<a href="https://example.com">link</a>', rendered)
+
+    def test_pre_language_and_blockquote_entities_are_rendered(self):
+        entities = [
+            {"type": "pre", "offset": 0, "length": 4, "language": "python"},
+            {"type": "blockquote", "offset": 5, "length": 4},
+        ]
+        rendered = entities_to_html("code\\nquote", entities)
+        self.assertIn('<pre><code class="language-python">code</code></pre>', rendered)
+        self.assertIn("<blockquote>quote</blockquote>", rendered)
 
     def test_entity_json_round_trip_accepts_dicts(self):
         data = [{"type": "custom_emoji", "offset": 0, "length": 2, "custom_emoji_id": "123456"}]
