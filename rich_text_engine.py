@@ -415,3 +415,32 @@ def get_rich_message_payload(message):
 
 def entities_json(entities):
     return json.dumps(serialize_entities(entities), ensure_ascii=False, separators=(",", ":"))
+
+
+def clone_rich_message(payload):
+    """Return a JSON-safe copy of Telegram's native RichMessage structure."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("blocks"), list):
+        raise ValueError("Struktur Telegram Rich Message tidak valid.")
+    import copy
+    cloned = copy.deepcopy(payload)
+    if len(cloned["blocks"]) > 500:
+        raise ValueError("Artikel melebihi batas 500 blok Rich Message.")
+    return cloned
+
+
+def render_rich_message(payload, values):
+    """Substitute template tokens recursively without flattening rich blocks or table cells."""
+    import copy
+    rendered = copy.deepcopy(clone_rich_message(payload))
+    token = re.compile(r"\{([A-Z0-9_]+)\}")
+
+    def walk(value):
+        if isinstance(value, str):
+            return token.sub(lambda match: str(values.get(match.group(1), "Tidak tersedia")), value)
+        if isinstance(value, list):
+            return [walk(item) for item in value]
+        if isinstance(value, dict):
+            return {key: walk(item) for key, item in value.items()}
+        return value
+
+    return walk(rendered)
