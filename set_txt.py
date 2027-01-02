@@ -21,7 +21,7 @@ PREFIX = "settxt:"
 MAX_TEXT = 4096
 
 DEFAULTS = {
-    "welcome": "Halo, {NAME}! ✨\n━━━━━━━━━━━━━━━━━━━━\nUSER ID     : {ID}\nSTATUS      : {VIP_COUNT} VIP\nSALDO       : Rp{CASHBACK_BALANCE}\n━━━━━━━━━━━━━━━━━━━━\nᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️",
+    "welcome": "Halo, {NAME}! ✨\n┌──────────────┬────────────────────┐\n│ USER ID      │ {ID}               │\n│ STATUS       │ {VIP_COUNT} VIP    │\n│ SALDO        │ Rp{CASHBACK_BALANCE} │\n└──────────────┴────────────────────┘\nᅠSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️",
     "listvip": "🛍️ <b>LIST VIP</b>\nPilih produk yang ingin kamu pesan.",
     "help": "ℹ️ <b>HELP CENTER</b>\nGunakan menu bot untuk melihat layanan yang tersedia.",
     "about": "✨ <b>ABOUT XUAN FILE SHARE</b>\nLayanan digital Xuan File Share.",
