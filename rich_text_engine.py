@@ -20,18 +20,21 @@ def _utf16_index_map(text):
 def serialize_entities(entities):
     result = []
     for entity in entities or ():
-        item = {
-            "type": entity.type,
-            "offset": int(entity.offset),
-            "length": int(entity.length),
-        }
-        for name in ("url", "language", "custom_emoji_id"):
-            value = getattr(entity, name, None)
-            if value is not None:
-                item[name] = str(value)
-        user = getattr(entity, "user", None)
-        if user is not None and getattr(user, "id", None) is not None:
-            item["user_id"] = int(user.id)
+        if isinstance(entity, dict):
+            item = dict(entity)
+        else:
+            item = {
+                "type": entity.type,
+                "offset": int(entity.offset),
+                "length": int(entity.length),
+            }
+            for name in ("url", "language", "custom_emoji_id"):
+                value = getattr(entity, name, None)
+                if value is not None:
+                    item[name] = str(value)
+            user = getattr(entity, "user", None)
+            if user is not None and getattr(user, "id", None) is not None:
+                item["user_id"] = int(user.id)
         result.append(item)
     return result
 
