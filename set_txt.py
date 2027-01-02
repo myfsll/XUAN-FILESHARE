@@ -148,7 +148,7 @@ def validate_text(value):
         raise ValueError("Teks tidak boleh kosong.")
     if len(value.encode("utf-16-le")) // 2 > MAX_TEXT:
         raise ValueError("Teks melebihi batas Telegram 4096 karakter UTF-16.")
-    if re.search(r"<(?!/?(?:b|strong|i|em|u|s|del|code|pre|a|blockquote|tg-spoiler)(?:\s|>|/))", value, re.I):
+    if re.search(r"<(?!/?(?:b|strong|i|em|u|s|del|code|pre|a|blockquote|tg-spoiler|tg-emoji)(?:\s|>|/))", value, re.I):
         raise ValueError("Karakter < harus ditulis sebagai &lt; atau merupakan tag HTML Telegram yang valid.")
     parser = _HTMLValidator()
     try:
