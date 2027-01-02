@@ -75,3 +75,33 @@ def build_keyboard(rows, max_label_length=DEFAULT_TWO_COLUMN_LABEL_LIMIT):
         else:
             normalized.append(buttons)
     return InlineKeyboardMarkup(normalized)
+
+
+def action(label, data, style="primary"):
+    """Labels always carry meaning even when the client ignores button style."""
+    from premium_emoji import PremiumInlineKeyboardButton
+    if not 1 <= len(data.encode("utf-8")) <= 64:
+        raise ValueError("Callback harus berukuran 1–64 byte.")
+    return PremiumInlineKeyboardButton(label, callback_data=data, style=style)
+
+
+def navigation(back=None, refresh=None):
+    rows = []
+    if back:
+        rows.append(action("⬅️ Kembali", back))
+    if refresh:
+        rows.append(action("🔄 Refresh", refresh))
+    rows.append(action("🏠 Home", "hub:home", "success"))
+    return list(build_two_column_keyboard_strict(rows).inline_keyboard)
+
+
+def pagination(page, pages, route):
+    if pages <= 1:
+        return []
+    buttons = []
+    if page:
+        buttons.append(action("⬅️", route(page - 1)))
+    buttons.append(action(f"{page + 1}/{pages}", route(page)))
+    if page + 1 < pages:
+        buttons.append(action("➡️", route(page + 1)))
+    return [buttons]

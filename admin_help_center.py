@@ -23,14 +23,15 @@ CATEGORIES = {
 
     }),
     "banner": ("HELP BANNER", {
-        "setbanner": ("/setbanner <district|listvip|bulkvip>", "Meminta foto baru untuk banner menu."),
+        "setbanner": ("/setbanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip>", "Meminta foto baru untuk banner menu."),
         "bannerlist": ("/bannerlist", "Menampilkan banner menu dan foto produk yang tersimpan."),
-        "deletebanner": ("/deletebanner <district|listvip|bulkvip>", "Menghapus banner menu."),
+        "deletebanner": ("/deletebanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip>", "Menghapus banner menu."),
         "setproductbanner": ("/setproductbanner <PRODUCT_ID>", "Mengatur foto sampel berdasarkan ID produk."),
         "deleteproductbanner": ("/deleteproductbanner <PRODUCT_ID>", "Menghapus foto sampel produk."),
         "productbanners": ("/productbanners", "Menampilkan daftar foto sampel produk."),
     }),
     "order": ("HELP ORDER", {
+        "reports": ("/reports", "Membaca laporan pelanggan terbaru dan status notifikasi admin."),
         "district_orders": ("/district_orders", "Menampilkan pesanan terbaru."),
         "district_order": ("/district_order <ORDER_REF>", "Melihat detail dan progres pesanan."),
         "district_retry": ("/district_retry <ORDER_REF>", "Mencoba ulang pengiriman akses yang gagal."),

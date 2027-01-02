@@ -2,6 +2,7 @@
 import asyncio
 import secrets
 from telegram import InlineKeyboardMarkup
+from keyboard_layout import navigation
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
 from telegram.error import TelegramError, RetryAfter
@@ -10,9 +11,9 @@ import sin_media
 
 def upload_keyboard():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("ADD MORE FILES", callback_data="sin_batch_add")],
-        [InlineKeyboardButton("FINISH UPLOAD", callback_data="sin_batch_finish")],
-        [InlineKeyboardButton("CANCEL", callback_data="sin_batch_cancel")],
+        [InlineKeyboardButton("📤 Tambah file", callback_data="sin_batch_add")],
+        [InlineKeyboardButton("✅ Selesai", callback_data="sin_batch_finish")],
+        [InlineKeyboardButton("❌ Batal", callback_data="sin_batch_cancel")],
     ])
 
 async def deliver_file(bot, chat_id, item):
@@ -58,7 +59,7 @@ async def begin(update, context, gate):
     if context.user_data.get("sin_batch_upload") is not None:
         await update.effective_message.reply_text("Selesaikan atau batalkan sesi batch yang sedang berjalan."); return
     context.user_data["sin_batch_upload"] = {"codes": [], "created": asyncio.get_running_loop().time(), "owner_id": update.effective_user.id}
-    await update.effective_message.reply_text("📦 Mode batch aktif. Kirim file satu per satu, lalu tekan FINISH UPLOAD.", reply_markup=upload_keyboard())
+    await update.effective_message.reply_text("📦 Mode batch aktif. Kirim file satu per satu, lalu tekan Selesai.", reply_markup=upload_keyboard())
 
 async def capture(update, context, bot, gate, storage_channel_id):
     if update.effective_chat.type != "private":
@@ -73,7 +74,7 @@ async def capture(update, context, bot, gate, storage_channel_id):
     if not await gate(update, context): return True
     limit = max(1, min(100, int(db.get_setting("batch_limit", "20"))))
     if len(session["codes"]) >= limit:
-        await update.effective_message.reply_text(f"Batas {limit} file per batch tercapai. Tekan FINISH UPLOAD.")
+        await update.effective_message.reply_text(f"Batas {limit} file per batch tercapai. Tekan Selesai.")
         return True
     msg = update.effective_message
     status = await msg.reply_text("⏳ Menyimpan file batch...")
@@ -106,18 +107,19 @@ async def action(update, context, bot, bot_username):
         await discard_session(session, bot)
         context.user_data.pop("sin_batch_upload", None)
         session = None
+    nav = InlineKeyboardMarkup(navigation("hub:files"))
     if q.data == "sin_batch_cancel":
         if session:
             await discard_session(session, bot)
         context.user_data.pop("sin_batch_upload", None)
-        await q.edit_message_text("Upload batch dibatalkan."); return
+        await q.edit_message_text("Upload batch dibatalkan.", reply_markup=nav); return
     if not session:
-        await q.edit_message_text("Sesi batch berakhir. Gunakan /createbatch."); return
+        await q.edit_message_text("Sesi batch berakhir. Gunakan /createbatch.", reply_markup=nav); return
     if q.data == "sin_batch_add":
-        await q.edit_message_text(f"Kirim file berikutnya. Total saat ini: {len(session['codes'])}."); return
+        await q.edit_message_text(f"Kirim file berikutnya. Total saat ini: {len(session['codes'])}.", reply_markup=upload_keyboard()); return
     if q.data == "sin_batch_finish":
         if not session["codes"]:
-            await q.edit_message_text("Batch kosong. Kirim minimal satu file atau batalkan."); return
+            await q.edit_message_text("Batch kosong. Kirim minimal satu file atau batalkan.", reply_markup=upload_keyboard()); return
         batch_id = "B" + secrets.token_hex(5).upper()
         token = "b_" + secrets.token_urlsafe(12)
         db.save_batch(batch_id, token, update.effective_user.id, session["codes"])
@@ -127,8 +129,8 @@ async def action(update, context, bot, bot_username):
             username = (await bot.get_me()).username
         link = f"https://t.me/{username}?start={token}"
         await q.edit_message_text(
-            f"✅ <b>Batch berhasil dibuat</b>\nBatch ID: <code>{batch_id}</code>\nJumlah file: {len(session['codes'])}\nLink reusable:\n<code>{link}</code>",
-            parse_mode=ParseMode.HTML)
+            f"✅ <b>Batch berhasil dibuat</b>\nBatch ID: <code>{batch_id}</code>\nJumlah file: {len(session['codes'])}\nTautan pribadi\n<code>{link}</code>",
+            parse_mode=ParseMode.HTML, reply_markup=nav)
 
 async def deliver_batch(bot, context, chat_id, batch, user_id):
     ok = failed = 0

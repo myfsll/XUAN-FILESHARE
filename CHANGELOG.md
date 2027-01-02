@@ -1,5 +1,17 @@
 # Changelog
 
+## SIN-HUB V1.1 — Interface & Navigation · 2 Januari 2027
+
+Perubahan dari V1.0 (`38a84cb`) pada branch `SIN-HUB`.
+
+- Beranda enam tombol dan sapaan WIB, template lama, banner per halaman dan navigasi yang melindungi invoice. /start tanpa parameter tetap mengirim pesan baru.
+- /profile menampilkan identitas, tanggal bergabung, VIP, wallet dan statistik pesanan berdasarkan pengguna. Riwayat memuat lima transaksi per halaman dengan detail, indikator dan tombol kembali.
+- Refresh dan district:track membaca data lokal. Verifikasi KiPay memiliki tombol tersendiri yang menggunakan alur verifikasi dan pengiriman V1.0. File dalam payment/ tidak berubah.
+- Katalog enam produk per halaman, pilihan BORONG lintas halaman dan penanganan checkout dari caption foto. File Share menampilkan durasi auto-delete dan pilihan sesuai hak akses.
+- V1.0 hanya menyediakan kontak bantuan. V1.1 mempertahankan kontak tersebut dan menambahkan lima kategori, konfirmasi, notifikasi admin, penyimpanan laporan dan /reports.
+- Migrasi aditif menambah hub_reports serta indeks pencarian pesan QRIS dan instruksi. Tidak ada perubahan nilai transaksi atau saldo saat migrasi. Tidak ada dependency runtime atau variabel konfigurasi baru.
+- Ditambahkan 18 tes offline untuk antarmuka, navigasi, checkout, isolasi akses, laporan, banner dan kompatibilitas. Tes Telegram dan KiPay memakai mock. RAM 1 GB, perangkat pengguna, webhook publik, dan bot produksi belum diuji langsung.
+
 ## SIN-HUB V1.0 — Foundation & Stability · 2 Januari 2027
 
 Audit dilakukan terhadap branch `SIN-HUB` pada commit `8e8b4b3`. Ruang lingkup mencakup alur polling dan callback, media dan deep-link, Force Subscribe, menu, banner, template, produk, SQLite, cashback, KiPay, testimoni, kontrol admin, dependensi, dokumentasi, workflow CI dan pengujian.

@@ -70,6 +70,12 @@ def init_db():
         # Remove only the retired custom-welcome value. Preserve every other
         # setting and all user, product, order, payment, and File Share records.
         conn.execute("DELETE FROM settings WHERE key='welcome_message'")
+        conn.execute("""CREATE TABLE IF NOT EXISTS hub_reports (
+            id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, username TEXT, full_name TEXT,
+            category TEXT NOT NULL, body TEXT NOT NULL, source_message_id INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            notified INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, source_message_id)
+        )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS pending_deletions (
             chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, due INTEGER NOT NULL,
             attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,message_id)

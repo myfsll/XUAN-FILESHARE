@@ -1,5 +1,6 @@
 """Persistent Telegram text-template management for XUAN FILE SHARE."""
 import html
+from sin_ui import greeting
 import logging
 import re
 import sqlite3
@@ -22,11 +23,15 @@ PREFIX = "settxt:"
 MAX_TEXT = 4096
 
 DEFAULTS = {
-    "welcome": "Halo, {NAME}! ✨\nSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️",
+    "welcome": ("<b>S I N - H U B</b>\n\nHalo, {first_name}! ✨\n"
+                "{greeting} dan selamat datang di SIN-HUB.\n\n{ACCOUNT}\n\nSilakan pilih layanan di bawah ini."),
     "listvip": "🛍️ <b>LIST VIP</b>\nPilih produk yang ingin kamu pesan.",
-    "help": "ℹ️ <b>HELP CENTER</b>\nGunakan menu bot untuk melihat layanan yang tersedia.",
+    "help": "<b>🎧 PUSAT BANTUAN</b>\n\nPilih kategori bantuan yang kamu perlukan.",
+    "profile": "<b>👤 PROFIL SAYA</b>",
+    "fileshare": "<b>📁 FILE SHARE</b>\n\nBagikan file melalui tautan pribadi.",
+    "history": "<b>📦 RIWAYAT PESANAN</b>",
     "about": "✨ <b>ABOUT XUAN FILE SHARE</b>\nLayanan digital Xuan File Share.",
-    "order": "📦 <b>INFORMASI ORDER</b>\nOrder: {ORDER_ID}\nProduk: {PRODUCT_NAME}\nTotal: {PRICE}\nStatus: {STATUS}",
+    "order": "📦 <b>DETAIL PESANAN</b>",
     "payment": "💳 <b>INSTRUKSI PEMBAYARAN</b>\nOrder: {ORDER_ID}\nTotal: {PRICE}\nSilakan selesaikan pembayaran sesuai instruksi QRIS.",
     "paid": "✅ <b>PEMBAYARAN BERHASIL</b>\nOrder: {ORDER_ID}\nProduk: {PRODUCT_NAME}\nTotal: {PRICE}\nStatus: {STATUS}",
     "pending": "⏳ <b>PEMBAYARAN PENDING</b>\nOrder: {ORDER_ID}\nStatus: {STATUS}",
@@ -35,6 +40,7 @@ DEFAULTS = {
     "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\n{MESSAGE}",
 }
 LABELS = {
+    "profile":"PROFIL", "fileshare":"FILE SHARE", "history":"RIWAYAT",
     "welcome":"WELCOME TEXT", "listvip":"LIST VIP TEXT", "help":"HELP TEXT",
     "about":"ABOUT TEXT", "order":"ORDER TEXT", "payment":"PAYMENT TEXT",
     "paid":"PAID TEXT", "pending":"PENDING TEXT", "failed":"FAILED TEXT",
@@ -59,7 +65,10 @@ def get_text(key):
     if key not in DEFAULTS:
         raise KeyError(key)
     try:
-        return db.get_setting("txt_" + key, DEFAULTS[key])
+        value = db.get_setting("txt_" + key, DEFAULTS[key])
+        if key == "welcome" and value == "Halo, {NAME}! ✨\nSilahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️":
+            return DEFAULTS[key]
+        return value
     except sqlite3.OperationalError as exc:
         # Some isolated module tests initialize the district schema without the
         # shared settings migration; the shipped bot initializes storage first.
@@ -172,54 +181,27 @@ def validate_text(value):
 
 def render_text(key, user=None, bot=None, context=None):
     """Render known placeholders; unknown or contextless tags become safe fallback text."""
-    user = user or {}
-    def attr(name):
-        return getattr(user, name, None) if not isinstance(user, dict) else user.get(name)
-    first = str(attr("first_name") or "Pengguna")
-    last = str(attr("last_name") or "")
-    username = str(attr("username") or "").lstrip("@") or "Tidak tersedia"
-    full = (first + (" " + last if last else "")).strip()
-    user_id = attr("id") or attr("user_id")
-    bot_name = getattr(bot, "first_name", None) or "Xuan File Share"
-    bot_username = getattr(bot, "username", None)
-    if not bot_username:
-        try:
-            import bot as bot_config
-            bot_username = bot_config.BOT_USERNAME
-        except Exception:
-            bot_username = None
-    bot_username = str(bot_username or "Tidak tersedia").lstrip("@")
-    now = datetime.now(ZoneInfo("Asia/Jakarta"))
-    values = {
-        "NAME": full, "FIRST_NAME": first, "LAST_NAME": last or "Tidak tersedia",
-        "USERNAME": username, "MENTION": f'<a href="tg://user?id={int(user_id)}">{html.escape(full)}</a>' if user_id else html.escape(full),
-        "ID": str(user_id or "Tidak tersedia"), "USER_ID": str(user_id or "Tidak tersedia"),
-        "BOT_NAME": str(bot_name), "BOT_USERNAME": str(bot_username),
-        "DATE": now.strftime("%d-%m-%Y"), "TIME": now.strftime("%H:%M:%S"),
-        "DATETIME": now.strftime("%d-%m-%Y %H:%M:%S"),
-        "ORDER_ID": "Tidak tersedia", "PRODUCT_NAME": "Tidak tersedia",
-        "PRICE": "Tidak tersedia", "STATUS": "Tidak tersedia",
-        "MESSAGE": "",
-        "VIP_COUNT": "0",
-        "CASHBACK_BALANCE": "0",
-    }
-    if context:
-        for tag in ("ORDER_ID","PRODUCT_NAME","PRICE","STATUS","MESSAGE","VIP_COUNT","CASHBACK_BALANCE"):
-            value = context.get(tag.lower())
-            if value is not None:
-                values[tag] = str(value)
+    values = _placeholder_values(user, bot, context)
+    uid = getattr(user, "id", None) or (user.get("user_id") or user.get("id") if isinstance(user, dict) else None)
+    name = html.escape(values["NAME"])
+    values["MENTION"] = f'<a href="tg://user?id={int(uid)}">{name}</a>' if uid else name
     raw = get_text(key)
     if key == "welcome" and raw == DEFAULTS[key]:
         from telegram_tables import build_two_column_table
         table = build_two_column_table("AKUN", "INFO", [
             ("USER ID", values["ID"]), ("STATUS", values["VIP_COUNT"] + " VIP"),
             ("SALDO", "Rp" + values["CASHBACK_BALANCE"]),
-        ])
-        raw = raw.replace("\n", "\n\n" + table + "\n\n", 1)
-    for tag, value in values.items():
-        safe = value if tag == "MENTION" else html.escape(value)
-        raw = raw.replace("{" + tag + "}", safe)
-    return re.sub(r"\{[A-Z_]+\}", "Tidak tersedia", raw)
+        ], max_width=31)
+        values["ACCOUNT"] = table
+        if (context or {}).get("unverified"):
+            raw += "\n\nSebagian VIP belum dapat diperiksa."
+    def replace(match):
+        key = match[1]
+        if key not in values:
+            return "Tidak tersedia" if key.isupper() else match[0]
+        return values[key] if key in {"MENTION", "ACCOUNT"} else html.escape(values[key])
+    return re.sub(r"\{([a-zA-Z_]+)\}", replace, raw)
+
 
 def _kb(rows):
     return build_keyboard([[InlineKeyboardButton(text, callback_data=PREFIX+action) for text, action in row] for row in rows])
@@ -276,6 +258,11 @@ async def about_command(update, context):
     )
 
 async def cancel_command(update, context):
+    import sin_support
+    if sin_support.current(update):
+        sin_support.clear(update)
+        await update.effective_message.reply_text("Laporan dibatalkan.")
+        return
     if context.user_data.pop(SESSION_KEY, None):
         await update.effective_message.reply_text("Pengaturan teks dibatalkan.")
     else:
@@ -372,7 +359,10 @@ def _placeholder_values(user=None, bot=None, context=None):
     full = (first + (" " + last if last else "")).strip()
     user_id = attr("id") or attr("user_id")
     bot_name = getattr(bot, "first_name", None) or "Xuan File Share"
-    bot_username = getattr(bot, "username", None) or "Tidak tersedia"
+    bot_username = getattr(bot, "username", None)
+    if not bot_username:
+        from bot import BOT_USERNAME
+        bot_username = BOT_USERNAME or "Tidak tersedia"
     now = datetime.now(ZoneInfo("Asia/Jakarta"))
     values = {
         "NAME": full, "FIRST_NAME": first, "LAST_NAME": last or "Tidak tersedia",
@@ -390,6 +380,9 @@ def _placeholder_values(user=None, bot=None, context=None):
         value = (context or {}).get(tag.lower())
         if value is not None:
             values[tag] = str(value)
+    values.update(FULL_NAME=full, GREETING=greeting(now))
+    values.update({key.lower(): value for key, value in values.items()})
+    values["username"] = str(attr("username") or "-").lstrip("@")
     return values
 
 
@@ -413,13 +406,33 @@ async def send_native_rich_message(bot, chat_id, payload, reply_markup=None):
             return result.get("result")
 
 
+def page_text(key, user=None, bot=None, context=None):
+    """Editable HTML representation of a stored native template."""
+    from rich_text_engine import render_rich_message
+    native = get_native_rich_message(key)
+    if native:
+        try:
+            return rich_message_to_html(render_rich_message(native, _placeholder_values(user, bot, context)))
+        except ValueError:
+            log.warning("Cannot render native template for page %s", key)
+    return render_text(key, user, bot, context)
+
+
 async def send_template_message(bot, chat_id, key, user=None, context=None, reply_markup=None):
     """Send native RichMessage when configured; retain the existing HTML path for legacy templates."""
     from rich_text_engine import render_rich_message
     native = get_native_rich_message(key)
     if native is not None:
         payload = render_rich_message(native, _placeholder_values(user, bot, context))
+        if key == "welcome":
+            from sin_banners import get_banner, _send
+            banner = get_banner("welcome")
+            if banner:
+                return await _send(bot, chat_id, banner, rich_message_to_html(payload), reply_markup)
         return await send_native_rich_message(bot, chat_id, payload, reply_markup=reply_markup)
+    if key == "welcome":
+        from sin_banners import send_page
+        return await send_page(bot, chat_id, key, render_text(key, user, bot, context), reply_markup)
     return await bot.send_message(
         chat_id=chat_id,
         text=render_text(key, user=user, bot=bot, context=context),

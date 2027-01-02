@@ -1,6 +1,48 @@
-# SIN-HUB V1.0 — Foundation & Stability
+# SIN-HUB V1.1 — Interface & Navigation
 
-Bot Telegram untuk SIN DISTRICT dan File Share. Gunakan branch `SIN-HUB` dan satu proses polling. Panel admin tersedia melalui `/admin`. Bantuan admin tersedia melalui `/adminhelp`, `/adminpanel` dan `/help`.
+SIN-HUB menyatukan toko VIP, profil, riwayat pesanan, File Share dan bantuan dalam satu bot Telegram. [Lihat 19 contoh tampilan hasil pengujian](docs/SIN_HUB_V1_1.md) dan [catatan perubahan](CHANGELOG.md).
+
+## Panduan pengguna dan admin
+
+| Perintah | Fungsi |
+| --- | --- |
+| `/start` | Mengirim beranda baru. Parameter lama berupa kode file, batch, CodeX dan order tetap didukung. |
+| `/profile` | Menampilkan profil pribadi, VIP aktif, saldo dan total belanja. |
+| `/order` | Membuka riwayat terbaru, lima pesanan per halaman. |
+| `/district` | Membuka kembali menu toko dengan mekanisme pesan V1.0. |
+| `/cancel` | Membatalkan draf bantuan atau sesi SET TXT yang aktif. |
+| `/reports` | Admin membaca laporan terbaru, status notifikasi dan laporan sebelumnya. |
+| `/admin`, `/adminhelp` | Membuka panel dan panduan admin. Alias bantuan lama tetap aktif. |
+| `/settxt` | Daftar template. Pengeditan juga tersedia dari konfigurasi panel admin. |
+| `/setbanner <jenis>` | Mengatur foto menggunakan ID file Telegram. Gunakan welcome, profile, fileshare, history, support, district, listvip atau bulkvip. |
+
+### Perilaku halaman
+
+- **Beranda** memakai sapaan Asia/Jakarta. Pagi mulai pukul 05.00, siang 11.00, sore 15.00 dan malam 18.00. Teks kustom tetap tersimpan. Template menerima `{first_name}`, `{full_name}`, `{username}`, `{user_id}`, `{greeting}`, `{vip_count}`, `{cashback_balance}` dan placeholder lama seperti `{NAME}` atau `{ID}`. Nilai VIP dan cashback berasal dari konteks beranda dan profil. Gunakan `/setwelcometxt` untuk beranda.
+- **Profil** membaca tanggal pertama yang tersimpan, saldo wallet yang sama dan keanggotaan Telegram per channel produk aktif. Beberapa produk dalam satu channel dihitung sekali. Pemeriksaan dilakukan dalam kelompok maksimal empat. Jika pemeriksaan sebagian gagal, jumlah hanya mencakup keanggotaan yang terkonfirmasi.
+- **Riwayat** mengurutkan pesanan terbaru lebih dahulu. Total belanja menghitung nilai order setelah diskon dan cashback satu kali per invoice yang cocok dan berstatus paid, dengan status pesanan paid, preparing, delivering, delivery_failed atau completed. Kode unik QRIS tidak masuk total belanja. Status pengiriman dapat berbeda dari status pembayaran. 🟢 selesai, 🟡 menunggu, 🔵 diproses, 🔴 gagal, ⚫ kedaluwarsa, ⚪ dibatalkan.
+- **Refresh** hanya membaca status lokal. Pilih **Verifikasi KiPay** pada detail transaksi yang masih menunggu untuk meminta sinkronisasi gateway secara eksplisit. Hanya pembayaran terverifikasi yang dapat memicu pengiriman. Membuka beranda dari QRIS mempertahankan pesan invoice.
+- **File Share** menampilkan panduan dan waktu penghapusan sesuai DELETE_AFTER. Upload dan batch tetap khusus admin. Gunakan chat pribadi dan penuhi Force Subscribe. Akses lama tidak berubah.
+- **Pusat bantuan** menerima laporan pembayaran, VIP, pesanan, File Share dan bug. Kirim satu pesan teks hingga 1.000 karakter, periksa pratinjau, lalu pilih Kirim atau Batal. Hindari menulis kredensial. Draf aktif disimpan di memori hingga 10 menit, maksimal 256 sesi. Draf hilang saat restart. Laporan terkonfirmasi tersimpan di SQLite dan bisa dibaca admin meskipun notifikasi gagal.
+
+### Rute tombol
+
+| Callback | Tujuan |
+| --- | --- |
+| `district:menu`, `hub:home` | Beranda, tanpa membatalkan pesanan atau mengosongkan keranjang. |
+| `district:listvip`, `district:bulk_vip`, `hub:listvip:N`, `hub:bulk:N` | Katalog enam produk per halaman. |
+| `hub:item`, `hub:cancel`, `hub:pick`, `hub:clear` | Preview, batal konfirmasi, tentukan pilihan BORONG dan kosongkan pilihan. Tombol bayar tetap memakai handler lama. |
+| `hub:profile`, `hub:cash`, `hub:vip:N` | Profil, aktivitas cashback dan keanggotaan. |
+| `district:history`, `district:track:REF`, `hub:orders`, `hub:detail`, `hub:part` | Riwayat dan detail lokal. Asal h atau p dan nomor halaman disimpan dalam tombol untuk navigasi setelah restart. |
+| `hub:verify` | Verifikasi eksplisit pesanan milik pengguna. |
+| `hub:files`, `hub:guide`, `hub:upload`, `hub:batch` | File Share dan alur unggah lama. |
+| `district:help`, `hub:report`, `hub:send`, `hub:stop`, `reports:N` | Bantuan, draf, konfirmasi, batal dan pembacaan laporan khusus admin. |
+
+Nomor halaman dimulai dari nol. Tautan lama dan callback LIST VIP, BORONG VIP dan pembatalan invoice tetap diterima. Tampilan warna tombol bergantung pada aplikasi Telegram.
+
+### Upgrade dari V1.0
+
+Tidak ada environment variable atau dependency runtime baru. Startup menambahkan tabel `hub_reports` dan indeks `idx_order_qris` serta `idx_order_instruction`. Pertahankan direktori SQLite. Cek ruang disk, batasi akses backup karena berisi laporan pelanggan, dan gunakan satu instance polling. Sesudah update, uji juga `/profile`, `/order`, navigasi dari banner, serta satu laporan uji di bot sandbox.
 
 ## Deployment di bot-hosting.net
 
@@ -16,7 +58,7 @@ Bot Telegram untuk SIN DISTRICT dan File Share. Gunakan branch `SIN-HUB` dan sat
 - Handler menerima interaksi di chat pribadi pemilik. Batas awal 12 update per 5 detik per akun dengan maksimal 4096 entri di memori. Admin membuat link, pengguna membuka link sesuai Force Subscribe. Gunakan channel storage khusus konten yang boleh dibagikan. Format CodeX lama dapat dihitung dari ID, sehingga token lama tidak cocok sebagai otorisasi VIP.
 - Startup menambahkan tabel `pending_deletions` dan indeks tanpa mengganti database. Satu worker membaca maksimal 25 jadwal tiap siklus, melindungi menu aktif dan mencoba ulang hingga tiga kali pada gangguan jaringan. Jadwal yang sudah ada di memori versi lama tidak bisa dipulihkan.
 - Broadcast memakai halaman 100 penerima. Broadcast terputus berstatus `partial` saat startup. Periksa `/broadcaststats` sebelum mengirim lagi.
-- Untuk invoice yang masih pending, gunakan REFRESH STATUS atau `/kipaystatus`. Selalu periksa gateway sebelum mengulang transaksi. Jika Telegram timeout saat pengiriman, periksa penerimaan akses terlebih dahulu. Gunakan `/district_retry <ORDER_REF>` hanya jika diperlukan. Status delivering memiliki masa tunggu 10 menit. Jika order terminal menerima pembayaran terlambat, admin perlu menanganinya secara manual.
+- Untuk invoice yang masih pending, gunakan Verifikasi KiPay atau `/kipaystatus`. Selalu periksa gateway sebelum mengulang transaksi. Jika Telegram timeout saat pengiriman, periksa penerimaan akses terlebih dahulu. Gunakan `/district_retry <ORDER_REF>` hanya jika diperlukan. Status delivering memiliki masa tunggu 10 menit. Jika order terminal menerima pembayaran terlambat, admin perlu menanganinya secara manual.
 - Rollback dilakukan dengan menghentikan bot, mencadangkan kondisi terbaru dan kembali ke commit sebelumnya pada branch yang sama. Pertahankan data terbaru. Pulihkan backup lama hanya setelah rekonsiliasi transaksi baru.
 
 ## Verifikasi lokal
@@ -27,6 +69,8 @@ Jalankan dari salinan repo terpisah tanpa kredensial aktif. Tes menggunakan SQLi
 python -m compileall -q .
 SIN_DB_PATH="$(mktemp -d)/test.sqlite" python -m unittest discover -s tests -v
 ```
+
+Untuk memasukkan tiga tes media berbentuk fungsi, jalankan juga `python -m pytest -q` di lingkungan pengujian terpisah yang memiliki pytest.
 
 Detail audit dan batas pengujian tersedia di [CHANGELOG.md](CHANGELOG.md).
 
@@ -80,7 +124,7 @@ The setting is stored in SQLite and defaults to OFF. When enabled, single-file a
 ### User and batch management
 
 - `/createbatch` — start a private, admin-only multi-file upload session
-- Upload files one by one, then use **ADD MORE FILES**, **FINISH UPLOAD**, or **CANCEL**
+- Upload files one by one, then use **Tambah file**, **Selesai**, or **Batal**
 - A batch link uses `?start=b_<token>`, remains reusable, and delivers items in upload order
 - Default batch limit is 20 files; admins can set 1–100 with `/setbatchlimit <NUMBER>`
 - Batch sessions expire after two hours; completed batch records persist in SQLite
@@ -101,7 +145,7 @@ Notes:
 - `/broadcast <TEXT>` currently supports text payloads only and requires confirmation. FloodWait is retried; delivery results are recorded.
 - `/setlogchannel` stores the configured ID, but automatic forwarding of logs is not yet wired.
 - `/storage` reports file sizes recorded from uploaded Telegram metadata; it is not a Telegram cloud-storage quota measurement.
-- `/deletefile` removes a database index only. It does not delete the original Telegram storage-channel message because message IDs are not yet stored.
+- `/deletefile` checks batch references and, when available, removes the stored Telegram message before removing the file index.
 - `/cleanup` removes expired in-memory batch sessions and their orphaned storage messages when Telegram deletion succeeds; active batches and referenced files are preserved.
 - A hosting restart command is intentionally not exposed because restart behavior depends on the hosting supervisor.
 - Keep the hosting volume persistent so the SQLite database and backups survive container replacement.
@@ -139,7 +183,7 @@ python bot.py
 
 ## XUAN-FILESHARE Welcome & SIN DISTRICT Store
 
-The private /start command opens the SIN DISTRICT menu. The existing single-file, batch and CodeX routes still work. Admins can customize welcome templates. Support opens a contact link.
+The private /start command opens the SIN-HUB menu. The existing single-file, batch and CodeX routes still work. Admins can customize welcome templates. Support offers reports and a direct contact link.
 
 SIN DISTRICT customer menu:
 - **LIST VIP** — one-time product selection. The existing catalogue, products, prices, and single-selection behavior are preserved. Selecting a product opens a per-product sample preview and confirmation screen before the QRIS invoice is created. The confirmation is tied to the Telegram user, product ID, quoted price, and a 30-minute session; price and stock are revalidated in the same SQLite transaction that creates the order. There are no quantity controls or clear-selection button in this mode.
@@ -162,7 +206,7 @@ Payment and fulfilment:
 - Voucher codes support fixed or percentage discounts.
 
 Admin banner commands:
-- `/setbanner district|listvip|bulkvip` — request and save a replacement menu photo.
+- `/setbanner welcome|profile|fileshare|history|support|district|listvip|bulkvip` — request and save a replacement menu photo.
 - `/bannerlist` — list configured banners and update metadata.
 - `/deletebanner <TYPE>` — remove a menu banner.
 - `/setproductbanner <PRODUCT_ID>` — save a sample photo for a database product.
@@ -192,12 +236,12 @@ Products are not preloaded with invented inventory. An administrator must add th
   payment verification, access preparation, delivery, and completion.
 - Failed invoice, expired invoice, cancelled order, and delivery failure each have a
   distinct terminal/warning marker.
-- The customer **REFRESH STATUS** button checks the current transaction status directly
+- The customer **Verifikasi KiPay** button checks the current transaction status directly
   with KiPay, validates the amount, updates the local payment record, and starts
   fulfillment when payment is confirmed.
 - The tracker displays the gateway transaction ID, invoice amount, gateway status,
   and invoice expiry when a payment record exists.
-- Delivery uses an atomic database claim so a webhook and a customer refresh cannot
+- Delivery uses an atomic database claim so a webhook and an explicit verification request cannot
   start two concurrent invite-generation jobs for the same order.
 - Admin retry refuses to restart a delivery marked active for less than 10 minutes;
   stale deliveries can be reopened for manual retry.

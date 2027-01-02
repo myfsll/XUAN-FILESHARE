@@ -42,6 +42,13 @@ async def guard(update: Update, context):
         if query:
             await query.answer("Gunakan menu di chat pribadi bot.", show_alert=True)
         raise ApplicationHandlerStop
+    # Abandon a customer draft before entering a different input workflow.
+    message = getattr(update, "effective_message", None)
+    if ((query and not str(query.data).startswith(("hub:report:", "hub:send:", "hub:stop:")))
+            or (not query and message and (getattr(message, "text", None) or "").startswith("/") and
+                message.text.split()[0].split("@")[0] != "/cancel")):
+        import sin_support
+        sin_support.clear(update)
     now = time.monotonic()
     start, hits = _windows.pop(user.id, (now, 0))
     if now - start >= 5:

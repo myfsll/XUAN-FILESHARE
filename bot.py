@@ -223,32 +223,31 @@ async def protection_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ================= /START =================
-async def _active_vip_count(bot_api, user_id):
-    """Count distinct active VIP channels where this Telegram user is currently a member."""
+async def active_vips(bot_api, user_id):
+    """Return one display name per verified VIP channel, in bounded batches."""
+    from force_subscribe import is_user_subscribed
     with storage.connection() as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='district_products'").fetchone():
-            return 0
-        rows = conn.execute(
-            "SELECT DISTINCT chat_id FROM district_products WHERE active=1"
-        ).fetchall()
-    count = 0
-    for row in rows:
-        chat_id = row["chat_id"]
-        try:
-            member = await bot_api.get_chat_member(chat_id=chat_id, user_id=int(user_id))
-            status = getattr(member, "status", "")
-            is_member = status in {"member", "administrator", "creator"}
-            if status == "restricted":
-                is_member = bool(getattr(member, "is_member", False))
-            if is_member:
-                count += 1
-        except Exception:
-            # A channel the bot cannot inspect must not be reported as active.
-            logger.warning(
-                "Could not verify VIP membership user_id=%s chat_id=%s",
-                user_id, chat_id, exc_info=True,
-            )
-    return count
+            return [], 0
+        rows = conn.execute("""SELECT chat_id, MIN(name) AS name FROM district_products
+                               WHERE active=1 GROUP BY chat_id ORDER BY MIN(product_id)""").fetchall()
+
+    names, failed = [], 0
+    for index in range(0, len(rows), 4):
+        chunk = rows[index:index+4]
+        results = await asyncio.gather(*(is_user_subscribed(bot_api, user_id, row)
+                                         for row in chunk), return_exceptions=True)
+        for row, joined in zip(chunk, results):
+            if isinstance(joined, BaseException):
+                failed += 1
+            elif joined:
+                names.append(row["name"])
+    return names, failed
+
+
+async def _active_vip_count(bot_api, user_id):
+    names, _ = await active_vips(bot_api, user_id)
+    return len(names)
 
 
 def _cashback_balance_for_user(user_id):
@@ -266,13 +265,15 @@ def _cashback_balance_for_user(user_id):
 async def welcome_context(api, user_id):
     if user_id is None:
         return {}
-    count = await _active_vip_count(api, user_id)
+    names, failed = await active_vips(api, user_id)
+    count = len(names)
     try:
         balance = _cashback_balance_for_user(user_id)
     except sqlite3.Error:
         logger.exception("Could not read cashback balance user_id=%s", user_id)
         balance = 0
-    return {"vip_count": str(count), "cashback_balance": format(balance, ",").replace(",", ".")}
+    return {"vip_count": str(count), "cashback_balance": format(balance, ",").replace(",", "."),
+            "unverified": failed}
 
 
 async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -285,7 +286,7 @@ async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = user.id if user else None
     import set_txt
     profile = await welcome_context(context.bot, user_id)
-    keyboard = sin_district._main_keyboard()
+    keyboard = sin_district._main_keyboard(hub=True)
 
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new_message user_id=%s chat_id=%s", user_id, chat_id)
     try:
@@ -340,6 +341,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("🛠 Bot sedang maintenance. Silakan coba lagi nanti.")
         return
 
+    import sin_support
+    sin_support.clear(update)
     # Only the most recent /start can be resumed after subscription.
     for key in ("pending_batch_token", "pending_file_code", "pending_codex_message_ids"):
         context.user_data.pop(key, None)
@@ -487,7 +490,7 @@ async def genlink(update: Update, context: ContextTypes.DEFAULT_TYPE):
     link = f"https://t.me/{username}?start={token}"
     await message.reply_text(
         "✅ <b>File Share Link Generated</b>\n\n"
-        f"🔗 <b>Share Link:</b>\n<code>{link}</code>",
+        f"🔗 <b>Tautan pribadi</b>\n<code>{link}</code>",
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
     )
@@ -532,7 +535,7 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await subscription_gate(update, context):
         return
 
-    status = await msg.reply_text("⏳ Uploading & securing your file...")
+    status = await msg.reply_text("⏳ Menyimpan file…")
     try:
         forwarded = await msg.forward(chat_id=CHANNEL_ID)
         stored_media, stored_type = sin_media.get_media(forwarded)
@@ -557,8 +560,8 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
         share_token = codex_fileshare.build_message_link(forwarded.message_id, CHANNEL_ID)
         link = f"https://t.me/{username}?start={share_token}"
         await status.edit_text(
-            "✅ <b>Reusable File Link Generated</b>\n\n"
-            f"🔗 <b>Share Link:</b>\n<code>{link}</code>\n\n"
+            "✅ <b>Tautan file berhasil dibuat</b>\n\n"
+            f"🔗 <b>Tautan pribadi</b>\n<code>{link}</code>\n\n"
             "Link ini dapat digunakan berulang kali oleh banyak pengguna.",
             parse_mode=ParseMode.HTML,
         )
@@ -889,6 +892,8 @@ def main():
     sin_product_admin.register(app)
     import admin_help_center
     admin_help_center.register(app)
+    import sin_hub
+    sin_hub.register(app)
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(
         check_subscription_callback, pattern="^sin_check_subscription$"
@@ -899,6 +904,7 @@ def main():
         handle_upload,
     ))
 
+    app.add_handler(CallbackQueryHandler(sin_hub.unknown))
     logger.info("SIN - FILE SHARE started; persistent link storage enabled.")
     app.run_polling()
 

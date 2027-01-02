@@ -1,14 +1,22 @@
 """Persistent Telegram banner management for SIN DISTRICT and XUAN-FILESHARE."""
 import logging
+import html
+import sqlite3
+from sin_ui import timestamp
 
 from telegram import InlineKeyboardMarkup, InputMediaPhoto
-from telegram.error import TelegramError
+from telegram.error import TelegramError, BadRequest, TimedOut, RetryAfter
 from telegram.ext import CommandHandler
 
 import sin_fileshare_db as db
 
 logger = logging.getLogger("sin-banners")
 BANNER_TYPES = {
+    "welcome": "SIN-HUB",
+    "profile": "Profil",
+    "fileshare": "File Share",
+    "history": "Riwayat pesanan",
+    "support": "Pusat bantuan",
     "district": "SIN DISTRICT menu",
     "listvip": "LIST VIP",
     "bulkvip": "BORONG VIP",
@@ -28,12 +36,16 @@ def init_db():
 
 
 def get_banner(banner_type, product_id=None):
-    init_db()
-    with db.connection() as conn:
-        row = conn.execute(
-            "SELECT file_id FROM sin_banners WHERE banner_type=? AND product_id=?",
-            (str(banner_type), int(product_id or 0)),
-        ).fetchone()
+    try:
+        with db.connection() as conn:
+            row = conn.execute(
+                "SELECT file_id FROM sin_banners WHERE banner_type=? AND product_id=?",
+                (str(banner_type), int(product_id or 0)),
+            ).fetchone()
+    except sqlite3.OperationalError as exc:
+        if "no such table: sin_banners" in str(exc):
+            return None
+        raise
     return row["file_id"] if row else None
 
 
@@ -72,7 +84,7 @@ def list_banners():
 
 async def _send_banner_page(bot_client, chat_id, file_id, text, reply_markup=None):
     """Send a banner even when page text exceeds Telegram's 1024-char caption limit."""
-    if len(text) <= 1024:
+    if len(text.encode("utf-16-le")) <= 2048:
         return await bot_client.send_photo(
             chat_id=chat_id, photo=file_id, caption=text,
             reply_markup=reply_markup, parse_mode="HTML",
@@ -94,86 +106,52 @@ async def _send_banner_page(bot_client, chat_id, file_id, text, reply_markup=Non
         raise
 
 
-async def render_page(target, context, banner_type, text, reply_markup=None, edit=False, product_id=None):
-    """Render text/photo without trying to change a message's media type in-place."""
-    query = getattr(target, "callback_query", None)
-    message = query.message if query else getattr(target, "effective_message", None)
-    chat_id = getattr(message, "chat_id", None) if message else None
-    if chat_id is None:
-        chat_id = target.effective_chat.id
-    file_id = get_banner(banner_type, product_id)
-    if edit and query and message:
-        if file_id and getattr(message, "photo", None):
-            try:
-                return await message.edit_media(
-                    media=InputMediaPhoto(media=file_id, caption=text, parse_mode="HTML"),
-                    reply_markup=reply_markup,
-                )
-            except TelegramError:
-                logger.info("Could not replace existing banner media; trying a replacement", exc_info=True)
-        elif not file_id:
-            try:
-                if message.text is not None:
-                    return await message.edit_text(
-                        text, reply_markup=reply_markup, parse_mode="HTML"
-                    )
-                if message.caption is not None or message.photo:
-                    return await message.edit_caption(
-                        caption=text, reply_markup=reply_markup, parse_mode="HTML"
-                    )
-            except TelegramError:
-                logger.info("Could not edit previous menu message; sending a text fallback", exc_info=True)
-        if file_id:
-            try:
-                sent = await _send_banner_page(
-                    context.bot, chat_id, file_id, text, reply_markup
-                )
-                try:
-                    await message.delete()
-                except TelegramError:
-                    logger.info("Could not remove previous menu message %s", message.message_id)
-                return sent
-            except TelegramError:
-                logger.exception("Banner photo send failed for %s; falling back to text", banner_type)
-        try:
-            sent = await context.bot.send_message(
-                chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode="HTML"
-            )
-            try:
-                await message.delete()
-            except TelegramError:
-                logger.info("Could not remove previous menu message %s", message.message_id)
-            return sent
-        except TelegramError:
-            logger.exception("Text fallback failed for menu %s", banner_type)
-            raise
-
+async def _send(bot, chat_id, file_id, text, markup):
     if file_id:
         try:
-            return await _send_banner_page(
-                context.bot, chat_id, file_id, text, reply_markup
-            )
+            return await _send_banner_page(bot, chat_id, file_id, text, markup)
+        except (TimedOut, RetryAfter):
+            raise
         except TelegramError:
-            logger.exception("Banner photo send failed for %s; falling back to text", banner_type)
-    if message:
-        return await message.reply_text(text, reply_markup=reply_markup, parse_mode="HTML")
-    return await context.bot.send_message(
-        chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode="HTML"
-    )
+            logger.warning("Banner unavailable, using text")
+    return await bot.send_message(chat_id=chat_id, text=text, reply_markup=markup, parse_mode="HTML")
+
+
+async def render_page(target, context, banner_type, text, reply_markup=None, edit=False, product_id=None):
+    """Only replace callback menus. Command messages always belong to the user."""
+    query = getattr(target, "callback_query", None)
+    message = query.message if query else None
+    chat_id = message.chat_id if message else target.effective_chat.id
+    file_id = get_banner(banner_type, product_id)
+    if edit and message:
+        photos = getattr(message, "photo", None)
+        fits = len(text.encode("utf-16-le")) <= 2048
+        try:
+            if file_id and fits:
+                if photos and getattr(photos[-1], "file_id", None) == file_id:
+                    return await message.edit_caption(caption=text, reply_markup=reply_markup, parse_mode="HTML")
+                return await message.edit_media(
+                    media=InputMediaPhoto(media=file_id, caption=text, parse_mode="HTML"),
+                    reply_markup=reply_markup)
+            if not file_id and getattr(message, "text", None) is not None:
+                return await message.edit_text(text, reply_markup=reply_markup, parse_mode="HTML")
+        except (TimedOut, RetryAfter):
+            raise
+        except TelegramError as exc:
+            if isinstance(exc, BadRequest) and "message is not modified" in str(exc).lower():
+                return message
+            logger.info("Replacing unavailable menu type=%s", banner_type)
+    sent = await _send(context.bot, chat_id, file_id, text, reply_markup)
+    if edit and message and getattr(message, "edit_reply_markup", None):
+        try:
+            await message.edit_reply_markup(reply_markup=None)
+        except TelegramError:
+            logger.debug("Old menu unavailable")
+    return sent
 
 
 async def send_page(bot_client, chat_id, banner_type, text, reply_markup=None):
-    file_id = get_banner(banner_type)
-    if file_id:
-        try:
-            return await _send_banner_page(
-                bot_client, chat_id, file_id, text, reply_markup
-            )
-        except TelegramError:
-            logger.exception("Banner photo send failed for %s; sending text menu", banner_type)
-    return await bot_client.send_message(
-        chat_id=chat_id, text=text, reply_markup=reply_markup, parse_mode="HTML"
-    )
+    return await _send(bot_client, chat_id, get_banner(banner_type), text, reply_markup)
 
 
 async def setbanner_command(update, context):
@@ -183,7 +161,7 @@ async def setbanner_command(update, context):
         return
     if len(context.args) != 1 or context.args[0].lower() not in BANNER_TYPES:
         await update.effective_message.reply_text(
-            "Format: /setbanner <district|listvip|bulkvip>"
+            "Format: /setbanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip>"
         )
         return
     banner_type = context.args[0].lower()
@@ -285,7 +263,7 @@ async def bannerlist_command(update, context):
             f"Produk #{row['product_id']}" if row["banner_type"] == "product"
             else BANNER_TYPES.get(row["banner_type"], row["banner_type"])
         )
-        lines.append(f"• {label} | admin {row['updated_by']} | {row['updated_at']}")
+        lines.append(f"• {html.escape(label)} | admin <code>{row['updated_by']}</code> | {timestamp(row['updated_at'])}")
     await update.effective_message.reply_text("<b>DAFTAR BANNER</b>\n" + "\n".join(lines), parse_mode="HTML")
 
 
@@ -295,7 +273,7 @@ async def deletebanner_command(update, context):
         await update.effective_message.reply_text("⛔ Khusus admin.")
         return
     if len(context.args) != 1 or context.args[0].lower() not in BANNER_TYPES:
-        await update.effective_message.reply_text("Format: /deletebanner <district|listvip|bulkvip>")
+        await update.effective_message.reply_text("Format: /deletebanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip>")
         return
     banner_type = context.args[0].lower()
     deleted = delete_banner(banner_type)
@@ -335,7 +313,7 @@ async def productbanners_command(update, context):
     for row in rows:
         product = sin_district.get_product(row["product_id"])
         name = product["name"] if product else "Produk tidak aktif/tidak ditemukan"
-        lines.append(f"• #{row['product_id']} — {name}")
+        lines.append(f"• #{row['product_id']} — {html.escape(name)}")
     await update.effective_message.reply_text("<b>BANNER PRODUK</b>\n" + "\n".join(lines), parse_mode="HTML")
 
 

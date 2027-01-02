@@ -432,11 +432,11 @@ def render_rich_message(payload, values):
     """Substitute template tokens recursively without flattening rich blocks or table cells."""
     import copy
     rendered = copy.deepcopy(clone_rich_message(payload))
-    token = re.compile(r"\{([A-Z0-9_]+)\}")
+    token = re.compile(r"\{([A-Za-z0-9_]+)\}")
 
     def walk(value):
         if isinstance(value, str):
-            return token.sub(lambda match: str(values.get(match.group(1), "Tidak tersedia")), value)
+            return token.sub(lambda match: str(values.get(match.group(1), "Tidak tersedia" if match[1].isupper() else match[0])), value)
         if isinstance(value, list):
             return [walk(item) for item in value]
         if isinstance(value, dict):
