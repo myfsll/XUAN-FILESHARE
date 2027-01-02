@@ -139,6 +139,28 @@ class SetTxtTests(unittest.TestCase):
             set_txt.set_text("order", original)
 
 
+
+    def test_native_rich_message_is_stored_without_flattening_table(self):
+        payload = {"blocks": [{"type": "table", "is_bordered": True, "cells": [
+            [{"text": "USER ID", "is_header": True}, {"text": "{ID}"}],
+            [{"text": "SALDO"}, {"text": "Rp{CASHBACK_BALANCE}"}],
+        ]}]}
+        set_txt.set_native_rich_message("welcome", payload)
+        stored = set_txt.get_native_rich_message("welcome")
+        self.assertEqual(stored, payload)
+        self.assertEqual(stored["blocks"][0]["type"], "table")
+        self.assertTrue(stored["blocks"][0]["is_bordered"])
+
+    def test_legacy_text_update_clears_native_rich_message(self):
+        set_txt.set_native_rich_message("welcome", {"blocks": [{"type": "table", "cells": []}]})
+        set_txt.set_text("welcome", "Legacy text")
+        self.assertIsNone(set_txt.get_native_rich_message("welcome"))
+
+    def test_reset_clears_native_rich_message(self):
+        set_txt.set_native_rich_message("welcome", {"blocks": [{"type": "table", "cells": []}]})
+        set_txt.reset_text("welcome")
+        self.assertIsNone(set_txt.get_native_rich_message("welcome"))
+
     def test_set_txt_registers_message_handler_for_article_updates(self):
         class RecordingApplication:
             def __init__(self):
