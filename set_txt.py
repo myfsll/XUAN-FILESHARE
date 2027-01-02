@@ -116,7 +116,7 @@ def reset_all():
             [
                 item
                 for key, value in DEFAULTS.items()
-                for item in (("txt_" + key, value), ("txt_entities_" + key, "[]"))
+                for item in (("txt_" + key, value), ("txt_entities_" + key, "[]"), ("txt_rich_" + key, ""))
             ],
         )
 
@@ -319,6 +319,119 @@ def append_rich_article(pending, article_html):
     return pending["draft"]
 
 
+
+def get_native_rich_message(key):
+    """Load the native Telegram RichMessage JSON stored for a template."""
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    raw = db.get_setting("txt_rich_" + key, "") or ""
+    if not raw:
+        return None
+    import json
+    try:
+        payload = json.loads(raw)
+        return payload if isinstance(payload, dict) and isinstance(payload.get("blocks"), list) else None
+    except (TypeError, ValueError):
+        log.exception("Invalid stored native RichMessage key=%s", key)
+        return None
+
+
+def set_native_rich_message(key, payload):
+    """Persist the original structured Telegram RichMessage without HTML conversion."""
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    import json
+    from rich_text_engine import clone_rich_message
+    native = clone_rich_message(payload)
+    encoded = json.dumps(native, ensure_ascii=False, separators=(",", ":"))
+    if len(encoded.encode("utf-8")) > 128 * 1024:
+        raise ValueError("Artikel Rich Message melebihi batas penyimpanan template.")
+    with db.connection() as conn:
+        conn.execute(
+            """INSERT INTO settings(key,value) VALUES(?,?)
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
+            ("txt_rich_" + key, encoded),
+        )
+
+
+def _placeholder_values(user=None, bot=None, context=None):
+    user = user or {}
+    def attr(name):
+        return getattr(user, name, None) if not isinstance(user, dict) else user.get(name)
+    first = str(attr("first_name") or "Pengguna")
+    last = str(attr("last_name") or "")
+    full = (first + (" " + last if last else "")).strip()
+    user_id = attr("id") or attr("user_id")
+    bot_name = getattr(bot, "first_name", None) or "Xuan File Share"
+    bot_username = getattr(bot, "username", None) or "Tidak tersedia"
+    now = datetime.now(ZoneInfo("Asia/Jakarta"))
+    values = {
+        "NAME": full, "FIRST_NAME": first, "LAST_NAME": last or "Tidak tersedia",
+        "USERNAME": str(attr("username") or "Tidak tersedia").lstrip("@"),
+        "MENTION": full, "ID": str(user_id or "Tidak tersedia"),
+        "USER_ID": str(user_id or "Tidak tersedia"), "BOT_NAME": str(bot_name),
+        "BOT_USERNAME": str(bot_username).lstrip("@"),
+        "DATE": now.strftime("%d-%m-%Y"), "TIME": now.strftime("%H:%M:%S"),
+        "DATETIME": now.strftime("%d-%m-%Y %H:%M:%S"),
+        "ORDER_ID": "Tidak tersedia", "PRODUCT_NAME": "Tidak tersedia",
+        "PRICE": "Tidak tersedia", "STATUS": "Tidak tersedia", "MESSAGE": "",
+        "VIP_COUNT": "0", "CASHBACK_BALANCE": "0",
+    }
+    for tag in ("ORDER_ID","PRODUCT_NAME","PRICE","STATUS","MESSAGE","VIP_COUNT","CASHBACK_BALANCE"):
+        value = (context or {}).get(tag.lower())
+        if value is not None:
+            values[tag] = str(value)
+    return values
+
+
+async def send_native_rich_message(bot, chat_id, payload, reply_markup=None):
+    """Call Telegram Bot API sendRichMessage directly, preserving the native block tree."""
+    import aiohttp
+    from rich_text_engine import clone_rich_message
+    data = {"chat_id": chat_id, "rich_message": clone_rich_message(payload)}
+    if reply_markup is not None:
+        data["reply_markup"] = reply_markup.to_dict() if hasattr(reply_markup, "to_dict") else reply_markup
+    token = getattr(bot, "token", None)
+    if not token:
+        raise RuntimeError("Bot token tidak tersedia untuk sendRichMessage.")
+    timeout = aiohttp.ClientTimeout(total=30)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(f"https://api.telegram.org/bot{token}/sendRichMessage", json=data) as response:
+            result = await response.json(content_type=None)
+            if response.status >= 400 or not result.get("ok"):
+                description = result.get("description", f"HTTP {response.status}")
+                raise RuntimeError(f"Telegram sendRichMessage gagal: {description}")
+            return result.get("result")
+
+
+async def send_template_message(bot, chat_id, key, user=None, context=None, reply_markup=None):
+    """Send native RichMessage when configured; retain the existing HTML path for legacy templates."""
+    from rich_text_engine import render_rich_message
+    native = get_native_rich_message(key)
+    if native is not None:
+        payload = render_rich_message(native, _placeholder_values(user, bot, context))
+        return await send_native_rich_message(bot, chat_id, payload, reply_markup=reply_markup)
+    return await bot.send_message(
+        chat_id=chat_id,
+        text=render_text(key, user=user, bot=bot, context=context),
+        reply_markup=reply_markup,
+        parse_mode=ParseMode.HTML,
+    )
+
+
+def _append_native_article(pending, payload):
+    from rich_text_engine import clone_rich_message
+    native = clone_rich_message(payload)
+    current = pending.get("draft_rich_message") or {"blocks": []}
+    current = clone_rich_message(current)
+    current["blocks"].extend(native["blocks"])
+    if len(current["blocks"]) > 500:
+        raise ValueError("Draft melebihi batas 500 blok Rich Message.")
+    pending["draft_rich_message"] = current
+    pending["draft_has_native_article"] = True
+    return current
+
+
 async def text_input(update, context):
     pending = context.user_data.get(SESSION_KEY)
     if not pending:
@@ -338,8 +451,14 @@ async def text_input(update, context):
     entities = message.entities or message.caption_entities or ()
     try:
         if native_article is not None:
-            article_html = rich_message_to_html(native_article)
-            rich_html = append_rich_article(pending, article_html)
+            native_draft = _append_native_article(pending, native_article)
+            pending["created_at"] = time.time()
+            key = pending["key"]
+            await send_native_rich_message(
+                context.bot, message.chat_id, native_draft,
+                reply_markup=_kb([[( "SAVE", "save:" + key ), ( "CANCEL", "cancel" )]])
+            )
+            return
         elif value:
             rich_html = append_rich_message(pending, value, entities)
         else:
@@ -388,13 +507,16 @@ async def callback(update, context):
             return
         try:
             import json
-            set_rich_text(key, pending["draft"], json.loads(pending.get("draft_entities", "[]")))
+            if pending.get("draft_rich_message"):
+                set_native_rich_message(key, pending["draft_rich_message"])
+            else:
+                set_rich_text(key, pending["draft"], json.loads(pending.get("draft_entities", "[]")))
         except (ValueError, TypeError) as exc:
             await q.edit_message_text(f"❌ Gagal menyimpan: {html.escape(str(exc))}", reply_markup=_menu())
             context.user_data.pop(SESSION_KEY, None)
             return
         context.user_data.pop(SESSION_KEY, None)
-        await q.edit_message_text(f"✅ <b>{LABELS[key]} BERHASIL DISIMPAN</b>\nRich text, tautan, dan metadata custom emoji telah diterapkan.", parse_mode=ParseMode.HTML, reply_markup=_menu())
+        await q.edit_message_text(f"✅ <b>{LABELS[key]} BERHASIL DISIMPAN</b>\nNative Telegram Rich Message dan struktur tabel telah disimpan.", parse_mode=ParseMode.HTML, reply_markup=_menu())
     elif action == "menu":
         await q.edit_message_text("<b>📝 SET TXT MANAGEMENT</b>\nPilih template:", reply_markup=_menu(), parse_mode=ParseMode.HTML)
     elif action == "panel":
