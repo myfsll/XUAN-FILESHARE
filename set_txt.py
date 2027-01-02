@@ -345,4 +345,7 @@ def register(application):
     application.add_handler(CommandHandler("about", about_command))
     application.add_handler(CommandHandler("cancel", cancel_command))
     application.add_handler(CallbackQueryHandler(callback, pattern=r"^settxt:"))
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input), group=2)
+    # Keep SET TXT input in its own later handler group. The admin panel's broad
+    # text handler is registered first in group=2 and otherwise consumes every
+    # private text update before this handler can persist the template.
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input), group=4)
