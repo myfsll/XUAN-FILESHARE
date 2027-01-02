@@ -279,15 +279,6 @@ async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception:
         logger.exception("Could not read cashback balance for /start user_id=%s", user_id)
         cashback_balance = 0
-    welcome_text = set_txt.render_text(
-        "welcome",
-        user=user,
-        bot=context.bot,
-        context={
-            "vip_count": str(vip_count),
-            "cashback_balance": format(cashback_balance, ",").replace(",", "."),
-        },
-    )
     keyboard = sin_district._main_keyboard()
 
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new_message user_id=%s chat_id=%s", user_id, chat_id)
