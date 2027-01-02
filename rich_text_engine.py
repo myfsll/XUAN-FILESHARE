@@ -234,5 +234,178 @@ def message_to_html(text, entities=()):
     return "".join(output)
 
 
+
+def _rich_text_to_html(value):
+    """Serialize Bot API RichText nodes, including custom emoji alternatives."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return html.escape(value)
+    if isinstance(value, list):
+        return "".join(_rich_text_to_html(item) for item in value)
+    if not isinstance(value, dict):
+        return html.escape(str(value))
+
+    kind = str(value.get("type", ""))
+    child = _rich_text_to_html(value.get("text", ""))
+    tags = {
+        "bold": ("<b>", "</b>"),
+        "italic": ("<i>", "</i>"),
+        "underline": ("<u>", "</u>"),
+        "strikethrough": ("<s>", "</s>"),
+        "spoiler": ("<tg-spoiler>", "</tg-spoiler>"),
+        "code": ("<code>", "</code>"),
+        "subscript": ("<sub>", "</sub>"),
+        "superscript": ("<sup>", "</sup>"),
+        "marked": ("<u>", "</u>"),
+    }
+    if kind in tags:
+        opening, closing = tags[kind]
+        return opening + child + closing
+    if kind == "custom_emoji":
+        alternative = html.escape(str(value.get("alternative_text", "🙂")))
+        emoji_id = str(value.get("custom_emoji_id", ""))
+        enabled = os.getenv(
+            "SIN_HUB_ENABLE_PREMIUM_MESSAGE_EMOJI",
+            os.getenv("SIN_HUB_ENABLE_PREMIUM_BUTTON_ICONS", "0"),
+        ).strip().lower() in {"1", "true", "yes", "on"}
+        if enabled and re.fullmatch(r"\d{5,30}", emoji_id):
+            return f'<tg-emoji emoji-id="{emoji_id}">{alternative}</tg-emoji>'
+        return alternative
+    if kind == "url":
+        url = html.escape(str(value.get("url", "")), quote=True)
+        return f'<a href="{url}">{child}</a>' if url else child
+    if kind == "email_address":
+        address = html.escape(str(value.get("email_address", "")), quote=True)
+        return f'<a href="mailto:{address}">{child}</a>' if address else child
+    if kind == "text_mention":
+        user = value.get("user") or {}
+        user_id = user.get("id") if isinstance(user, dict) else None
+        return f'<a href="tg://user?id={int(user_id)}">{child}</a>' if user_id else child
+    if kind == "mathematical_expression":
+        return "<code>" + html.escape(str(value.get("expression", ""))) + "</code>"
+    # Other semantic rich-text nodes still retain their visible text.
+    return child
+
+
+def _rich_block_to_html(block):
+    """Convert an incoming Telegram RichBlock to the legacy HTML template format."""
+    if not isinstance(block, dict):
+        return ""
+    kind = str(block.get("type", ""))
+    if kind == "table":
+        from telegram_tables import build_table
+        rows = []
+        for row in block.get("cells", []) or []:
+            rows.append([
+                _rich_text_plain(cell.get("text", "")) if isinstance(cell, dict) else ""
+                for cell in (row or [])
+            ])
+        if not rows:
+            return ""
+        width = max((len(row) for row in rows), default=0)
+        if not width:
+            return ""
+        rows = [row + [""] * (width - len(row)) for row in rows]
+        headers = rows[0]
+        caption = _rich_text_to_html(block.get("caption"))
+        table = build_table(headers, rows[1:])
+        return (caption + "\n" if caption else "") + table + "\n\n"
+    if kind in {"paragraph", "footer", "heading", "pre", "pullquote"}:
+        content = _rich_text_to_html(block.get("text", ""))
+        if kind == "heading":
+            return "<b>" + content + "</b>\n\n"
+        if kind == "footer":
+            return "<i>" + content + "</i>\n\n"
+        if kind == "pre":
+            return "<pre>" + content + "</pre>\n\n"
+        if kind == "pullquote":
+            return "<blockquote>" + content + "</blockquote>\n\n"
+        return content + "\n\n"
+    if kind in {"blockquote", "expandable_blockquote", "details"}:
+        children = "".join(_rich_block_to_html(item) for item in block.get("blocks", []) or [])
+        if kind == "details":
+            summary = _rich_text_to_html(block.get("summary"))
+            return "<b>" + summary + "</b>\n" + children
+        attribute = " expandable" if kind == "expandable_blockquote" else ""
+        return f"<blockquote{attribute}>" + children.strip() + "</blockquote>\n\n"
+    if kind == "list":
+        items = []
+        for item in block.get("items", []) or []:
+            if not isinstance(item, dict):
+                continue
+            label = "☑" if item.get("has_checkbox") and item.get("is_checked") else (
+                "☐" if item.get("has_checkbox") else "•"
+            )
+            body = "".join(_rich_block_to_html(child) for child in item.get("blocks", []) or [])
+            items.append(label + " " + body.strip())
+        return "\n".join(items) + "\n\n"
+    if kind == "divider":
+        return "────────────\n\n"
+    if kind == "mathematical_expression":
+        return "<code>" + html.escape(str(block.get("expression", ""))) + "</code>\n\n"
+    # Rich media blocks are not text templates. Preserve any caption instead
+    # of silently pretending the media itself can be represented as text.
+    caption = block.get("caption")
+    if isinstance(caption, dict):
+        return _rich_text_to_html(caption.get("text", "")) + "\n\n"
+    return ""
+
+
+def _rich_text_plain(value):
+    """Return the visible plain-text alternative for table cell layout."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return "".join(_rich_text_plain(item) for item in value)
+    if not isinstance(value, dict):
+        return str(value)
+    if value.get("type") == "custom_emoji":
+        return str(value.get("alternative_text", "🙂"))
+    if value.get("type") == "mathematical_expression":
+        return str(value.get("expression", ""))
+    return _rich_text_plain(value.get("text", ""))
+
+
+def rich_message_to_html(payload):
+    """Convert Telegram's structured Message.rich_message payload into HTML."""
+    if not isinstance(payload, dict):
+        raise ValueError("Struktur artikel Telegram tidak valid.")
+    blocks = payload.get("blocks")
+    if not isinstance(blocks, list):
+        raise ValueError("Artikel Telegram tidak memiliki daftar blok yang valid.")
+    rendered = "".join(_rich_block_to_html(block) for block in blocks).strip()
+    if not rendered:
+        raise ValueError("Artikel Telegram tidak berisi teks atau tabel yang dapat disimpan.")
+    return rendered
+
+
+def get_rich_message_payload(message):
+    """Read Message.rich_message, including unknown fields retained by PTB api_kwargs."""
+    payload = getattr(message, "rich_message", None)
+    if isinstance(payload, dict):
+        return payload
+    extras = getattr(message, "api_kwargs", None)
+    if isinstance(extras, dict):
+        payload = extras.get("rich_message")
+        if isinstance(payload, dict):
+            return payload
+    to_dict = getattr(message, "to_dict", None)
+    if callable(to_dict):
+        try:
+            data = to_dict()
+        except Exception:
+            data = {}
+        if isinstance(data, dict):
+            payload = data.get("rich_message")
+            if isinstance(payload, dict):
+                return payload
+            extras = data.get("api_kwargs")
+            if isinstance(extras, dict) and isinstance(extras.get("rich_message"), dict):
+                return extras["rich_message"]
+    return None
+
 def entities_json(entities):
     return json.dumps(serialize_entities(entities), ensure_ascii=False, separators=(",", ":"))
