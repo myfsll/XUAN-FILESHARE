@@ -38,6 +38,27 @@ class SetTxtTests(unittest.TestCase):
         value = "<b>Halo ✨</b>\n<i>Baris kedua</i>"
         self.assertEqual(set_txt.validate_text(value), value)
 
+    def test_rich_text_and_custom_emoji_metadata_persist(self):
+        value = '<b>Halo</b> <tg-emoji emoji-id="5368324170671202286">👍</tg-emoji>'
+        entities = [{"type": "custom_emoji", "offset": 5, "length": 2,
+                     "custom_emoji_id": "5368324170671202286"}]
+        set_txt.set_rich_text("welcome", value, entities)
+        self.assertEqual(set_txt.get_text("welcome"), value)
+        self.assertEqual(set_txt.get_entities("welcome"), entities)
+
+    def test_legacy_set_text_clears_stale_entity_metadata(self):
+        set_txt.set_rich_text("welcome", "<b>Rich</b>", [
+            {"type": "custom_emoji", "offset": 0, "length": 2, "custom_emoji_id": "123456"}
+        ])
+        set_txt.set_text("welcome", "Legacy HTML")
+        self.assertEqual(set_txt.get_entities("welcome"), [])
+
+    def test_custom_emoji_html_requires_valid_telegram_id(self):
+        valid = '<tg-emoji emoji-id="5368324170671202286">👍</tg-emoji>'
+        self.assertEqual(set_txt.validate_text(valid), valid)
+        with self.assertRaises(ValueError):
+            set_txt.validate_text('<tg-emoji emoji-id="bad">👍</tg-emoji>')
+
     def test_empty_and_malformed_html_rejected(self):
         with self.assertRaises(ValueError):
             set_txt.validate_text("   ")
