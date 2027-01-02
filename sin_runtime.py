@@ -61,6 +61,16 @@ async def guard(update: Update, context):
             await query.answer("Tunggu sebentar sebelum mencoba lagi.")
         raise ApplicationHandlerStop
 
+    if context.user_data.get("share_input") and message and not query and message.text:
+        if message.text.startswith("/") and message.text.split()[0].split("@")[0] in {"/cancel", "/start", "/resume"}:
+            context.user_data.pop("share_input")
+            if message.text.split()[0].split("@")[0] == "/cancel":
+                await message.reply_text("Input password dibatalkan.")
+                raise ApplicationHandlerStop
+        else:
+            from share_commands import password
+            await password(update, context)
+
 
 async def on_error(update, context):
     log.error("Handler failed update_id=%s", getattr(update, "update_id", None),
@@ -69,20 +79,32 @@ async def on_error(update, context):
 
 def schedule(chat_id, message_id, delay):
     with db.connection() as conn:
-        conn.execute("""INSERT OR IGNORE INTO pending_deletions(chat_id,message_id,due)
-                        VALUES(?,?,?)""", (chat_id, message_id, int(time.time()) + max(0, delay)))
+        schedule_delivery(conn, chat_id, message_id, delay)
+
+
+def schedule_delivery(conn, chat_id, message_id, delay):
+    if chat_id > 0 and message_id > 0:
+        conn.execute("""INSERT OR IGNORE INTO pending_deletions(chat_id,message_id,due,delivery)
+                        VALUES(?,?,?,1)""", (chat_id, message_id, int(time.time()) + max(0, delay)))
+
+
+def _due():
+    with db.connection() as conn:
+        return conn.execute("""SELECT * FROM pending_deletions p WHERE delivery=1 AND chat_id>0
+             AND due<=? AND EXISTS (SELECT 1 FROM delivery_events e WHERE e.user_id=p.chat_id
+             AND e.message_id=p.message_id AND e.state='DELIVERED')
+             ORDER BY due LIMIT 25""", (int(time.time()),)).fetchall()
 
 
 async def delete_due(bot):
-    with db.connection() as conn:
-        rows = conn.execute("""SELECT * FROM pending_deletions WHERE due<=?
-                               ORDER BY due LIMIT 25""", (int(time.time()),)).fetchall()
+    rows = await asyncio.to_thread(_due)
     for row in rows:
         import sin_district
+        from sin_hub import invoice_message
         pair = row["chat_id"], row["message_id"]
         retry = None
         try:
-            if not sin_district.is_menu_message(*pair):
+            if not sin_district.is_menu_message(*pair) and not invoice_message(*pair):
                 await bot.delete_message(chat_id=pair[0], message_id=pair[1])
         except RetryAfter as exc:
             delay = exc.retry_after
@@ -106,6 +128,8 @@ async def delete_due(bot):
 async def cleanup_loop(bot):
     while True:
         try:
+            from share_commands import expire_drafts
+            expire_drafts()
             await delete_due(bot)
         except Exception:
             log.exception("Cleanup cycle failed")

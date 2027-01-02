@@ -14,7 +14,7 @@ from keyboard_layout import action, navigation
 from sin_ui import EXPIRED, DENIED, full_name, timestamp
 
 CATEGORIES = {"pay": "💳 Kendala pembayaran", "vip": "👑 Kendala VIP",
-              "order": "📦 Kendala pesanan", "file": "📁 Kendala File Share",
+              "order": "📦 Kendala pesanan",
               "bug": "🐞 Laporkan bug"}
 _drafts = OrderedDict()
 
@@ -92,7 +92,7 @@ def _save(user, draft):
 def _format(row):
     name = html.escape(row["full_name"])
     handle = "@" + html.escape(row["username"]) if row["username"] else "-"
-    return (f"<b>#{row['id']} · {CATEGORIES[row['category']]}</b>\n"
+    return (f"<b>#{row['id']} · {CATEGORIES.get(row['category'], 'Laporan lama')}</b>\n"
             f"{name} · {handle} · <code>{row['user_id']}</code>\n"
             f"{timestamp(row['created_at'])}\n\n{html.escape(row['body'])}")
 

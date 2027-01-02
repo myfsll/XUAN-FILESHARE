@@ -252,6 +252,8 @@ async def list_command(update, context):
     await update.effective_message.reply_text("📝 <b>SET TXT MANAGEMENT</b>\n" + "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=_kb([[("OPEN SET TXT","menu")]]))
 
 async def about_command(update, context):
+    if get_native_rich_message("about"):
+        return await send_template_message(context.bot, update.effective_chat.id, "about", update.effective_user)
     await update.effective_message.reply_text(
         render_text("about", user=update.effective_user, bot=context.bot),
         parse_mode=ParseMode.HTML,
@@ -320,7 +322,12 @@ def get_native_rich_message(key):
     """Load the native Telegram RichMessage JSON stored for a template."""
     if key not in DEFAULTS:
         raise KeyError(key)
-    raw = db.get_setting("txt_rich_" + key, "") or ""
+    try:
+        raw = db.get_setting("txt_rich_" + key, "") or ""
+    except sqlite3.OperationalError as exc:
+        if "no such table: settings" in str(exc).lower():
+            return None
+        raise
     if not raw:
         return None
     import json
@@ -418,17 +425,21 @@ def page_text(key, user=None, bot=None, context=None):
     return render_text(key, user, bot, context)
 
 
-async def send_template_message(bot, chat_id, key, user=None, context=None, reply_markup=None):
+async def send_template_message(bot, chat_id, key, user=None, context=None, reply_markup=None, *, banner_key=None):
     """Send native RichMessage when configured; retain the existing HTML path for legacy templates."""
     from rich_text_engine import render_rich_message
     native = get_native_rich_message(key)
     if native is not None:
         payload = render_rich_message(native, _placeholder_values(user, bot, context))
-        if key == "welcome":
-            from sin_banners import get_banner, _send
-            banner = get_banner("welcome")
+        if banner_key or key == "welcome":
+            from sin_banners import get_banner
+            from telegram.error import BadRequest
+            banner = get_banner(banner_key or key)
             if banner:
-                return await _send(bot, chat_id, banner, rich_message_to_html(payload), reply_markup)
+                try:
+                    await bot.send_photo(chat_id=chat_id, photo=banner)
+                except BadRequest:
+                    log.warning("Banner unavailable for %s", key)
         return await send_native_rich_message(bot, chat_id, payload, reply_markup=reply_markup)
     if key == "welcome":
         from sin_banners import send_page

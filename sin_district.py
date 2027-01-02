@@ -20,7 +20,6 @@ from telegram.error import BadRequest, TelegramError, NetworkError, TimedOut, Re
 from telegram.ext import CommandHandler, CallbackQueryHandler
 
 import sin_fileshare_db as db
-import sin_runtime
 from sin_ui import rupiah, timestamp as wib_time
 from payment import store as payment_store
 from payment.factory import get_gateway
@@ -1044,6 +1043,9 @@ async def _show_shop_menu_locked(update, context, edit=False):
     import set_txt
     from bot import welcome_context
     profile = await welcome_context(context.bot, getattr(update.effective_user, "id", None))
+    if set_txt.get_native_rich_message("welcome"):
+        from bot import send_start_menu
+        return await send_start_menu(update, context)
     text = set_txt.render_text("welcome", user=update.effective_user, bot=context.bot, context=profile)
     import sin_banners
     markup = _main_keyboard(hub=True)
@@ -1391,7 +1393,6 @@ async def _checkout_listvip(query, context, product_id, session_token, use_cashb
         })
         instruction = await _edit_message(query, payment_text, parse_mode=ParseMode.HTML)
         set_order_messages(order["order_ref"], query.message.chat_id, payment_message_id=instruction.message_id)
-        sin_runtime.schedule(query.message.chat_id, instruction.message_id, 10)
         if _order(order["order_ref"])["status"] != "awaiting_payment":
             try:
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
@@ -1499,7 +1500,6 @@ async def _checkout(query, context, mode="bulk"):
         instruction = await _edit_message(query, payment_text)
         set_order_messages(order["order_ref"], query.message.chat_id,
                            payment_message_id=instruction.message_id)
-        sin_runtime.schedule(query.message.chat_id, instruction.message_id, 10)
         if _order(order["order_ref"])["status"] != "awaiting_payment":
             try:
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)

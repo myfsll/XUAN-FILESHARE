@@ -29,9 +29,30 @@ def _columns(conn, table):
     return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
+def backup_before_upgrade():
+    """Single-process startup only. Never overwrite an earlier backup."""
+    import tempfile
+    if not os.path.isfile(DB_PATH) or not os.path.getsize(DB_PATH):
+        return
+    with connection() as src:
+        if src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='share_links'").fetchone():
+            return
+        fd, path = tempfile.mkstemp(prefix="pre-v12-", suffix=".sqlite3", dir=os.path.dirname(DB_PATH) or ".")
+        os.close(fd)
+        dest = sqlite3.connect(path)
+        try:
+            src.backup(dest, pages=256)
+            if dest.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise RuntimeError("Backup SQLite gagal diverifikasi")
+        finally:
+            dest.close()
+        return path
+
+
 def init_db():
     with connection() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute("""CREATE TABLE IF NOT EXISTS shared_files (
             code TEXT PRIMARY KEY, file_id TEXT NOT NULL, file_type TEXT NOT NULL,
             caption TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -69,6 +90,8 @@ def init_db():
         )""")
         # Remove only the retired custom-welcome value. Preserve every other
         # setting and all user, product, order, payment, and File Share records.
+        conn.execute("""INSERT OR IGNORE INTO settings(key,value)
+                        SELECT 'archive_welcome_message',value FROM settings WHERE key='welcome_message'""")
         conn.execute("DELETE FROM settings WHERE key='welcome_message'")
         conn.execute("""CREATE TABLE IF NOT EXISTS hub_reports (
             id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, username TEXT, full_name TEXT,
@@ -106,9 +129,49 @@ def init_db():
             PRIMARY KEY(run_id, user_id)
         )""")
 
+        if not _columns(conn, "share_links"):
+            _upgrade_links(conn)
+
+
+def _upgrade_links(conn):
+    # All migration DDL and backfill are part of the caller's transaction.
+    conn.execute("""CREATE TABLE share_links (
+        code TEXT PRIMARY KEY, kind TEXT NOT NULL, owner INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP,
+        expires INTEGER, cap INTEGER, hits INTEGER NOT NULL DEFAULT 0, last_hit INTEGER,
+        revoked INTEGER NOT NULL DEFAULT 0, salt BLOB, digest BLOB, revision INTEGER NOT NULL DEFAULT 0,
+        low_id INTEGER, high_id INTEGER)""")
+    conn.execute("""INSERT INTO share_links(code,kind,owner,created)
+                    SELECT code,'file',owner_id,created_at FROM shared_files""")
+    conn.execute("""INSERT INTO share_links(code,kind,owner,created)
+                    SELECT token,'batch',owner_id,created_at FROM batches""")
+    conn.execute("""CREATE TABLE share_sessions (
+        sid TEXT PRIMARY KEY, code TEXT NOT NULL, uid INTEGER NOT NULL, request TEXT NOT NULL,
+        held INTEGER NOT NULL DEFAULT 1, counted INTEGER NOT NULL DEFAULT 0,
+        created INTEGER NOT NULL, UNIQUE(uid,code,request))""")
+    conn.execute("""CREATE TABLE share_failures(code TEXT, uid INTEGER, at INTEGER)""")
+    conn.execute("""CREATE TABLE share_audit(uid INTEGER, code TEXT, action TEXT, at INTEGER)""")
+    for name, decl in (("sid","TEXT"), ("position","INTEGER"), ("state","TEXT"),
+                       ("attempts","INTEGER DEFAULT 0"), ("message_id","INTEGER"),
+                       ("retry_at","INTEGER DEFAULT 0"), ("error","TEXT")):
+        conn.execute(f"ALTER TABLE delivery_events ADD COLUMN {name} {decl}")
+    conn.execute("ALTER TABLE pending_deletions ADD COLUMN delivery INTEGER DEFAULT 0")
+    conn.execute("CREATE INDEX share_owner ON share_links(owner,created)")
+    conn.execute("CREATE INDEX share_range ON share_links(low_id,high_id) WHERE low_id IS NOT NULL")
+    conn.execute("CREATE INDEX share_recent ON share_sessions(uid,created)")
+    conn.execute("CREATE INDEX share_held ON share_sessions(code,held)")
+    conn.execute("CREATE INDEX share_attempts ON share_failures(code,uid,at)")
+    conn.execute("CREATE INDEX share_cleanup ON share_failures(at)")
+    conn.execute("CREATE INDEX share_source ON shared_files(storage_chat_id,storage_message_id)")
+    conn.execute("CREATE UNIQUE INDEX share_event ON delivery_events(sid,position)")
+    conn.execute("CREATE INDEX share_status ON delivery_events(state,id)")
+    conn.execute("""CREATE INDEX share_delivered ON delivery_events(user_id,message_id)
+                    WHERE state='DELIVERED'""")
+    conn.execute("CREATE INDEX share_top ON delivery_events(success,file_code)")
+    conn.execute("CREATE INDEX share_due ON pending_deletions(delivery,due)")
+
 
 def save_file(code, file_id, file_type, caption, owner_id=None, file_name=None, file_size=None,
-              storage_message_id=None, storage_chat_id=None):
+              storage_message_id=None, storage_chat_id=None, *, kind="file"):
     with connection() as conn:
         conn.execute(
             """INSERT INTO shared_files(code,file_id,file_type,caption,owner_id,file_name,file_size,
@@ -116,6 +179,7 @@ def save_file(code, file_id, file_type, caption, owner_id=None, file_name=None, 
             (code, file_id, file_type, caption, owner_id, file_name, file_size,
              storage_message_id, str(storage_chat_id) if storage_chat_id is not None else None),
         )
+        conn.execute("INSERT INTO share_links(code,kind,owner) VALUES(?,?,?)", (code, kind, owner_id))
 
 
 def get_file(code):
@@ -200,6 +264,7 @@ def save_batch(batch_id, token, owner_id, file_codes, name=None):
     with connection() as conn:
         conn.execute("INSERT INTO batches(batch_id,token,owner_id,name) VALUES(?,?,?,?)",
                      (batch_id, token, int(owner_id), name))
+        conn.execute("INSERT INTO share_links(code,kind,owner) VALUES(?, 'batch', ?)", (token, owner_id))
         conn.executemany(
             "INSERT INTO batch_items(batch_id,position,file_code) VALUES(?,?,?)",
             [(batch_id, i, code) for i, code in enumerate(file_codes, 1)],
@@ -293,8 +358,10 @@ def dashboard_stats():
             "users": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
             "active_users": conn.execute("SELECT COUNT(*) FROM users WHERE last_seen>=datetime('now','-30 days')").fetchone()[0],
             "files": conn.execute("SELECT COUNT(*) FROM shared_files").fetchone()[0],
-            "batches": conn.execute("SELECT COUNT(*) FROM batches WHERE status='active'").fetchone()[0],
-            "links": conn.execute("SELECT (SELECT COUNT(*) FROM shared_files)+(SELECT COUNT(*) FROM batches WHERE status='active')").fetchone()[0],
+            "batches": conn.execute("""SELECT COUNT(*) FROM batches b JOIN share_links l ON b.token=l.code
+                WHERE b.status='active' AND l.revoked=0 AND (expires IS NULL OR expires>unixepoch())
+                AND (cap IS NULL OR hits<cap)""").fetchone()[0],
+            "links": conn.execute("SELECT COUNT(*) FROM share_links WHERE kind!='item' AND revoked=0").fetchone()[0],
             "deliveries": conn.execute("SELECT COUNT(*) FROM delivery_events WHERE success=1").fetchone()[0],
             "storage_bytes": conn.execute("SELECT COALESCE(SUM(file_size),0) FROM shared_files").fetchone()[0],
         }
@@ -316,10 +383,13 @@ def file_is_batch_referenced(code):
 
 def delete_file_if_unreferenced(code):
     with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         used = conn.execute("SELECT 1 FROM batch_items WHERE file_code=? LIMIT 1", (code,)).fetchone()
         if used:
             return False
         cur = conn.execute("DELETE FROM shared_files WHERE code=?", (code,))
+        if cur.rowcount:
+            conn.execute("DELETE FROM share_links WHERE code=?", (code,))
         return cur.rowcount > 0
 
 

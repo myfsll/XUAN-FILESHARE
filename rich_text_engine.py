@@ -430,17 +430,54 @@ def clone_rich_message(payload):
 
 def render_rich_message(payload, values):
     """Substitute template tokens recursively without flattening rich blocks or table cells."""
-    import copy
-    rendered = copy.deepcopy(clone_rich_message(payload))
+    rendered = clone_rich_message(payload)
     token = re.compile(r"\{([A-Za-z0-9_]+)\}")
+
+    def replace(match):
+        key = match[1]
+        return str(values.get(key, "Tidak tersedia" if key.isupper() else match[0]))
+
+    def units(text):
+        return len(text.encode("utf-16-le")) // 2
+
+    def adjust(text, entities):
+        changes = []
+        previous = offset = 0
+        for match in token.finditer(text):
+            start = offset + units(text[previous:match.start()])
+            offset = start + units(match[0])
+            previous = match.end()
+            changes.append((start, offset, units(replace(match))))
+
+        def mapped(pos, end=False):
+            delta = 0
+            for left, right, size in changes:
+                if pos <= left:
+                    break
+                if pos < right:
+                    return left + delta + (size if end else 0)
+                delta += size - (right - left)
+            return pos + delta
+
+        for entity in entities:
+            start = entity["offset"]
+            stop = mapped(start + entity["length"], True)
+            entity["offset"] = mapped(start)
+            entity["length"] = stop - entity["offset"]
+        entities[:] = [e for e in entities if e["length"]]
 
     def walk(value):
         if isinstance(value, str):
-            return token.sub(lambda match: str(values.get(match.group(1), "Tidak tersedia" if match[1].isupper() else match[0])), value)
+            return token.sub(replace, value)
         if isinstance(value, list):
             return [walk(item) for item in value]
         if isinstance(value, dict):
-            return {key: walk(item) for key, item in value.items()}
+            for field, meta in (("text", "entities"), ("caption", "caption_entities")):
+                if isinstance(value.get(field), str) and isinstance(value.get(meta), list):
+                    adjust(value[field], value[meta])
+            for key in value:
+                if key not in {"entities", "caption_entities", "type", "custom_emoji_id", "file_id"}:
+                    value[key] = walk(value[key])
         return value
 
     return walk(rendered)

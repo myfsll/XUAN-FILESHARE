@@ -148,36 +148,25 @@ async def deletefile(update, context):
     f = db.get_file(code)
     if not f:
         await update.effective_message.reply_text("File tidak ditemukan."); return
-    kb = build_keyboard([[InlineKeyboardButton("KONFIRMASI HAPUS", callback_data=f"adm_del_file:{code}"), InlineKeyboardButton("BATAL", callback_data="adm_cancel")]])
-    await update.effective_message.reply_text("Hapus file dari indeks? File yang direferensikan batch tidak dapat dihapus.", reply_markup=kb)
+    if db.file_is_batch_referenced(code):
+        return await update.effective_message.reply_text("File masih digunakan oleh batch.")
+    await _confirm_revoke(update, context, code)
+
+
+async def _confirm_revoke(update, context, code):
+    import bot
+    from share_commands import confirm_prompt
+    from share_store import resolve, Denied
+    try:
+        link = resolve(code, bot.CHANNEL_ID)
+    except Denied as exc:
+        return await update.effective_message.reply_text(str(exc))
+    await confirm_prompt(update, context, link, "revoke", 1)
 
 
 async def admin_confirm(update, context):
-    q = update.callback_query
-    if not _admin(update):
-        await q.answer("Khusus admin", show_alert=True); return
-    await q.answer()
-    data = q.data
-    if data == "adm_cancel":
-        await q.edit_message_text("Operasi dibatalkan."); return
-    if data.startswith("adm_del_file:"):
-        code = data.split(":",1)[1]
-        stored = db.get_file(code)
-        if db.file_is_batch_referenced(code):
-            await q.edit_message_text("File tidak dapat dihapus kerana masih digunakan oleh satu atau lebih batch.")
-            return
-        if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
-            try:
-                await context.bot.delete_message(chat_id=stored["storage_chat_id"], message_id=stored["storage_message_id"])
-            except TelegramError:
-                await q.edit_message_text("Pesan storage gagal dihapus; indeks dipertahankan agar link tidak rusak.")
-                return
-        ok = db.delete_file_if_unreferenced(code)
-        await q.edit_message_text("File dan indeks berhasil dihapus." if ok else "Tidak dihapus: file tidak ada atau masih direferensikan batch.")
-    elif data.startswith("adm_del_batch:"):
-        batch_id = data.split(":",1)[1]
-        ok = db.deactivate_batch(batch_id)
-        await q.edit_message_text("Batch dinonaktifkan." if ok else "Batch tidak ditemukan/ sudah nonaktif.")
+    # Old buttons had no expiry or nonce. Require a fresh confirmation.
+    await update.callback_query.answer("Konfirmasi lama berakhir. Ulangi perintah.", show_alert=True)
 
 
 async def storage_info(update, context):
@@ -190,24 +179,13 @@ async def cleanup(update, context):
     if await _deny(update): return
     now = time.monotonic()
     expired_sessions = 0
-    removed_indexes = 0
     for user_data in context.application.user_data.values():
         session = user_data.get("sin_batch_upload")
         if session and now - session.get("created", now) > 7200:
-            for code in session.get("codes", []):
-                stored = db.get_file(code)
-                if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
-                    try:
-                        await context.bot.delete_message(chat_id=stored["storage_chat_id"], message_id=stored["storage_message_id"])
-                    except TelegramError:
-                        continue
-                if db.delete_file_if_unreferenced(code):
-                    removed_indexes += 1
             user_data.pop("sin_batch_upload", None)
             expired_sessions += 1
     await update.effective_message.reply_text(
-        f"Cleanup selesai. Session kedaluwarsa: {expired_sessions}; indeks file orphan dihapus: {removed_indexes}. "
-        "Pesan sumber di channel storage tidak dihapus kerana message_id storage belum disimpan."
+        f"Cleanup selesai. Sesi kedaluwarsa {expired_sessions}. Sumber dan indeks tetap aman."
     )
 
 
@@ -234,10 +212,10 @@ async def deletebatch(update, context):
     if not context.args:
         await update.effective_message.reply_text("Format: /deletebatch <BATCH_ID>"); return
     bid = context.args[0]
-    if not db.get_batch(bid):
+    batch = db.get_batch(bid)
+    if not batch:
         await update.effective_message.reply_text("Batch tidak ditemukan."); return
-    kb = build_keyboard([[InlineKeyboardButton("NONAKTIFKAN BATCH", callback_data=f"adm_del_batch:{bid}"), InlineKeyboardButton("BATAL", callback_data="adm_cancel")]])
-    await update.effective_message.reply_text("Nonaktifkan batch? File sumber tidak akan dihapus.", reply_markup=kb)
+    await _confirm_revoke(update, context, batch["token"])
 
 
 async def searchbatch(update, context):

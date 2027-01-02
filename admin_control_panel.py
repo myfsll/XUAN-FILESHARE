@@ -239,7 +239,7 @@ async def _render(query, context, action):
         with db.connection() as conn:
             rows = conn.execute("SELECT code,file_type,file_name,file_size FROM shared_files ORDER BY created_at DESC LIMIT 20").fetchall()
         body = "\n".join(f"{r['code']} | {html.escape(r['file_name'] or r['file_type'])} | {r['file_size'] or 0} bytes" for r in rows) or "Belum ada file."
-        await query.edit_message_text("<b>FILE MANAGEMENT</b>\n"+body+"\n\nPenghapusan aman tersedia melalui /deletefile dengan konfirmasi.", reply_markup=_back(), parse_mode="HTML")
+        await query.edit_message_text("<b>FILE MANAGEMENT</b>\n"+body+"\n\nKelola dengan /linkinfo, /revoke dan /restore. Lihat /filestats, /topfiles, /storageinfo, /ownerfiles dan /deliveries.", reply_markup=_back(), parse_mode="HTML")
         return
     if action == "payment_list":
         from payment import store
@@ -275,8 +275,8 @@ async def _render(query, context, action):
         return
     if action == "logs":
         with db.connection() as conn:
-            rows = conn.execute("SELECT user_id,file_code,batch_id,success,created_at FROM delivery_events ORDER BY id DESC LIMIT 15").fetchall()
-        body = "\n".join(f"{r['created_at']} | user {r['user_id']} | {'OK' if r['success'] else 'FAIL'} | {r['file_code'] or r['batch_id'] or '-'}" for r in rows) or "Belum ada delivery log."
+            rows = conn.execute("SELECT user_id,file_code,batch_id,success,state,created_at FROM delivery_events ORDER BY id DESC LIMIT 15").fetchall()
+        body = "\n".join(f"{r['created_at']} | user {r['user_id']} | {r['state'] or ('OK' if r['success'] else 'FAIL')} | {html.escape(r['file_code'] or r['batch_id'] or '-')}" for r in rows) or "Belum ada delivery log."
         await query.edit_message_text("<b>RECENT DELIVERY LOGS</b>\n"+body, reply_markup=_back(), parse_mode="HTML")
         return
     if action == "broadcast_create":

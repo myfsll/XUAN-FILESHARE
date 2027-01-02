@@ -12,6 +12,8 @@ import sin_runtime
 import sin_batch
 import sin_media
 import codex_fileshare
+import share_commands
+import share_store
 from telegram.ext import (
     Application, CallbackQueryHandler, CommandHandler, TypeHandler,
     ContextTypes, MessageHandler, filters,
@@ -344,113 +346,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     import sin_support
     sin_support.clear(update)
     # Only the most recent /start can be resumed after subscription.
-    for key in ("pending_batch_token", "pending_file_code", "pending_codex_message_ids"):
-        context.user_data.pop(key, None)
-
-    # Testimonial order deep link: open the existing main menu, not a file-share flow.
-    if context.args and context.args[0] == "order":
-        if not await subscription_gate(update, context):
-            return
-        await send_start_menu(update, context)
-        return
-
-    if context.args:
-        token = context.args[0]
-        if token.startswith("b_"):
-            context.user_data["pending_batch_token"] = token
-        else:
-            try:
-                message_ids = codex_fileshare.parse_message_link(token, CHANNEL_ID)
-            except ValueError:
-                await update.effective_message.reply_text(
-                    "❌ Link File Share tidak valid atau jumlah file melebihi batas."
-                )
-                return
-            if message_ids:
-                context.user_data["pending_codex_message_ids"] = message_ids
-            else:
-                context.user_data["pending_file_code"] = token
+    share_commands.clear(context)
+    if context.args and context.args[0] != "order":
+        share_commands.pending(context, context.args[0])
     if not await subscription_gate(update, context):
         return
-
-    if context.args:
-        code = context.args[0]
-        if code.startswith("b_"):
-            context.user_data.pop("pending_batch_token", None)
-            batch = storage.get_batch_by_token(code)
-            if not batch:
-                await update.message.reply_text("❌ Batch link tidak valid atau sudah nonaktif.")
-                return
-            delivered = failed = 0
-            failed_names = []
-            storage.record_batch_access(batch["batch_id"])
-            for item in batch["files"]:
-                try:
-                    sent = await sin_batch.deliver_file(context.bot, update.effective_chat.id, item)
-                    storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
-                    sin_runtime.schedule(update.effective_chat.id, sent.message_id, DELETE_AFTER)
-                    delivered += 1
-                except Exception:
-                    storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
-                    failed += 1
-                    failed_names.append(item.get("file_name") or item["code"])
-                    logger.exception("Batch item failed: %s", item["code"])
-            failure_note = "\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
-            await update.message.reply_text(f"✅ Batch selesai. Berhasil: {delivered}; gagal: {failed}." + failure_note)
-            return
-
-        codex_ids = context.user_data.pop("pending_codex_message_ids", None)
-        if codex_ids:
-            await update.message.reply_text("⏳ Menyiapkan file kamu...")
-            delivered = failed = 0
-            for message_id in codex_ids:
-                try:
-                    copied = await context.bot.copy_message(
-                        chat_id=update.effective_chat.id,
-                        from_chat_id=CHANNEL_ID,
-                        message_id=message_id,
-                        protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                    )
-                    sin_runtime.schedule(update.effective_chat.id, copied.message_id, DELETE_AFTER)
-                    delivered += 1
-                except TelegramError:
-                    failed += 1
-                    logger.exception("CodeXBotz-compatible storage copy failed message_id=%s", message_id)
-            if failed:
-                await update.message.reply_text(
-                    f"⚠️ Pengiriman selesai. Berhasil: {delivered}; gagal: {failed}. "
-                    "Pastikan pesan storage masih tersedia dan bot memiliki akses."
-                )
-            return
-
-        context.user_data.pop("pending_file_code", None)
-        data = storage.get_file(code)
-        if not data:
-            await update.message.reply_text("❌ Invalid or unavailable link.")
-            return
-
-        await update.message.reply_text("⏳ Fetching your file...")
-        chat_id = update.effective_chat.id
-        try:
-            sent = await sin_media.send_media(
-                context.bot, chat_id, data["file_id"], data["file_type"],
-                caption=data["caption"],
-                protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-            )
-            sin_runtime.schedule(chat_id, sent.message_id, DELETE_AFTER)
-            await context.bot.send_message(
-                chat_id,
-                "⚠️ <b>SECURITY NOTICE</b>\n\n"
-                f"This file will be automatically deleted from your chat in "
-                f"<b>{DELETE_AFTER // 3600} hours</b>.\n"
-                "Please download or save it immediately.",
-                parse_mode=ParseMode.HTML,
-            )
-        except TelegramError:
-            logger.exception("Failed to deliver shared file %s", code)
-            await update.message.reply_text(
-                "❌ File gagal dikirim. Silakan coba lagi atau hubungi admin."
-            )
+    if await share_commands.proceed(update, context):
         return
 
     # Plain /start always sends a fresh main-menu message; no old ID is edited.
@@ -458,7 +359,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def genlink(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Create a CodeXBotz-format link from a forwarded storage-channel post."""
+    """Retrieve or create a managed link from a forwarded storage-channel post."""
     message = update.effective_message
     if not is_admin(update):
         return
@@ -486,7 +387,24 @@ async def genlink(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not username:
         me = await context.bot.get_me()
         username = me.username
-    token = codex_fileshare.build_message_link(source_message_id, CHANNEL_ID)
+    with storage.connection() as conn:
+        previous = conn.execute("""SELECT code,kind FROM shared_files JOIN share_links USING(code)
+            WHERE storage_chat_id=? AND storage_message_id=?""", (str(CHANNEL_ID),source_message_id)).fetchone()
+    if previous and previous["kind"] == "item":
+        return await message.reply_text("Gunakan tautan batch untuk item ini.")
+    if previous:
+        token = previous["code"]
+    else:
+        legacy = codex_fileshare.build_message_link(source_message_id, CHANNEL_ID)
+        with storage.connection() as conn:
+            known = conn.execute("SELECT 1 FROM share_links WHERE code=?", (legacy,)).fetchone()
+        if known:
+            token = legacy
+        else:
+            token = "f_" + secrets.token_urlsafe(18)
+            storage.save_file(token, str(source_message_id), "copy", source.caption,
+                              owner_id=update.effective_user.id, storage_message_id=source_message_id,
+                              storage_chat_id=CHANNEL_ID)
     link = f"https://t.me/{username}?start={token}"
     await message.reply_text(
         "✅ <b>File Share Link Generated</b>\n\n"
@@ -541,24 +459,21 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
         stored_media, stored_type = sin_media.get_media(forwarded)
         if not stored_media:
             raise ValueError("Telegram media type is not supported for storage")
-        code = secrets.token_urlsafe(9)
+        code = "f_" + secrets.token_urlsafe(18)
         storage.save_file(
             code, stored_media.file_id, stored_type, forwarded.caption,
             owner_id=update.effective_user.id,
             file_name=getattr(media, "file_name", None),
             file_size=getattr(media, "file_size", None),
             storage_message_id=forwarded.message_id,
-            storage_chat_id=CHANNEL_ID,
+            storage_chat_id=CHANNEL_ID, kind="upload",
         )
 
         username = BOT_USERNAME
         if not username:
             me = await context.bot.get_me()
             username = me.username
-        # Use the CodeXBotz get-<encoded channel message id> deep-link format.
-        # The original SQLite code remains stored for old links and batch references.
-        share_token = codex_fileshare.build_message_link(forwarded.message_id, CHANNEL_ID)
-        link = f"https://t.me/{username}?start={share_token}"
+        link = f"https://t.me/{username}?start={code}"
         await status.edit_text(
             "✅ <b>Tautan file berhasil dibuat</b>\n\n"
             f"🔗 <b>Tautan pribadi</b>\n<code>{link}</code>\n\n"
@@ -587,73 +502,7 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
         return
     await query.answer()
 
-    codex_ids = context.user_data.pop("pending_codex_message_ids", None)
-    if codex_ids:
-        delivered = failed = 0
-        for message_id in codex_ids:
-            try:
-                copied = await context.bot.copy_message(
-                    chat_id=query.message.chat_id,
-                    from_chat_id=CHANNEL_ID,
-                    message_id=message_id,
-                    protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-                )
-                sin_runtime.schedule(query.message.chat_id, copied.message_id, DELETE_AFTER)
-                delivered += 1
-            except TelegramError:
-                failed += 1
-                logger.exception("CodeXBotz-compatible delivery after subscription failed message_id=%s", message_id)
-        summary = f"✅ File berhasil dikirim: {delivered}."
-        if failed:
-            summary += f" Gagal: {failed}; pastikan pesan storage tersedia."
-        await query.edit_message_text(summary)
-        return
-
-    batch_token = context.user_data.pop("pending_batch_token", None)
-    if batch_token:
-        batch = storage.get_batch_by_token(batch_token)
-        if not batch:
-            await query.edit_message_text("❌ Batch tidak ditemukan atau sudah nonaktif.")
-            return
-        ok = failed = 0
-        failed_names = []
-        storage.record_batch_access(batch["batch_id"])
-        for item in batch["files"]:
-            try:
-                sent = await sin_batch.deliver_file(context.bot, query.message.chat_id, item)
-                storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
-                sin_runtime.schedule(query.message.chat_id, sent.message_id, DELETE_AFTER)
-                ok += 1
-            except Exception:
-                storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
-                failed += 1
-                failed_names.append(item.get("file_name") or item["code"])
-                logger.exception("Batch delivery after subscription failed")
-        failure_note = "\nGagal: " + ", ".join(failed_names[:10]) if failed_names else ""
-        await query.edit_message_text(f"✅ Batch selesai. Berhasil: {ok}; gagal: {failed}." + failure_note)
-        return
-
-    code = context.user_data.pop("pending_file_code", None)
-    if code:
-        data = storage.get_file(code)
-        if not data:
-            await query.edit_message_text("❌ Link file tidak ditemukan atau sudah tidak tersedia.")
-            return
-        try:
-            sent = await sin_media.send_media(
-                context.bot, query.message.chat_id, data["file_id"], data["file_type"],
-                caption=data["caption"],
-                protect_content=storage.get_setting("protect_content", "OFF") == "ON",
-            )
-            sin_runtime.schedule(query.message.chat_id, sent.message_id, DELETE_AFTER)
-            await context.bot.send_message(
-                query.message.chat_id,
-                "✅ Subscription verified. File berhasil dikirim.",
-            )
-            await query.edit_message_text("✅ Subscription verified. File berhasil dikirim.")
-        except TelegramError:
-            logger.exception("File delivery after subscription verification failed")
-            await query.edit_message_text("❌ Verifikasi berhasil, tetapi file gagal dikirim. Coba buka ulang link.")
+    if await share_commands.proceed(update, context):
         return
 
     # All required channels are positively verified. Replace the gate page with
@@ -676,10 +525,6 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
             "Could not replace Force Subscribe page after successful verification user_id=%s",
             update.effective_user.id,
         )
-    else:
-        # Remove only the temporary verification-success notice after 10 seconds.
-        # The main menu is sent as a separate message and is never scheduled here.
-        sin_runtime.schedule(query.message.chat_id, query.message.message_id, 10)
 
     await send_start_menu(update, context)
 
@@ -845,7 +690,11 @@ def main():
     if CHANNEL_ID == -10012345678:
         logger.warning("CHANNEL_ID is still the example value; configure your storage channel.")
 
+    backup = storage.backup_before_upgrade()
+    if backup:
+        logger.info("Verified pre-upgrade backup %s", backup)
     storage.init_db()
+    share_store.recover()
     payment_store.init_payment_db()
     # A stopped sender cannot safely replay an ambiguous Telegram send.
     with storage.connection() as conn:
@@ -863,6 +712,7 @@ def main():
     )
 
     app.add_handler(TypeHandler(Update, sin_runtime.guard), group=-1)
+    share_commands.register(app)
     app.add_error_handler(sin_runtime.on_error)
     app.add_handler(CommandHandler("addchannel", add_channel))
     app.add_handler(CommandHandler("delchannel", del_channel))

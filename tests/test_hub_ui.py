@@ -94,9 +94,9 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         data = self.api.send_message.await_args.kwargs
         self.assertIn("S I N - H U B", data["text"])
         self.assertIn("Selamat ", data["text"])
-        self.assertEqual(list(map(len, data["reply_markup"].inline_keyboard)), [2,2,1,1])
+        self.assertEqual(list(map(len, data["reply_markup"].inline_keyboard)), [2,2,1])
         self.assertEqual(callbacks(data["reply_markup"]), ["district:listvip","district:bulk_vip",
-                         "hub:profile","district:history","hub:files","district:help"])
+                         "hub:profile","district:history","district:help"])
         tpl = "{first_name}|{full_name}|{user_id}|{username}|{greeting}|{vip_count}|{cashback_balance}|{NAME}"
         set_txt.set_text("welcome", tpl)
         await bot.start(self.update, self.ctx)
@@ -262,18 +262,16 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.msg.delete.assert_not_awaited()
 
     async def test_files_only_admin_and_configured_duration(self):
-        with patch.object(bot, "DELETE_AFTER", 3662):
-            await self.click("hub:files")
-            self.assertIn("1 jam 1 menit 2 detik", self.rendered()[0])
-        self.assertNotIn("hub:batch", self.rendered()[1])
-        await self.click("hub:batch")
-        self.assertEqual(self.rendered()[0], ui.DENIED)
-        await self.click("hub:guide")
-        self.assertIn("hub:files", self.rendered()[1])
+        for route in ("hub:files", "hub:guide", "hub:upload", "hub:batch"):
+            await self.click(route)
+            self.assertNotIn("hub:files", self.rendered()[1])
+            self.assertNotIn("hub:batch", self.rendered()[1])
+        await bot.createbatch(self.update, self.ctx)
+        self.assertNotIn("sin_batch_upload", self.ctx.user_data)
         with patch.object(bot, "ADMIN_IDS", {42}):
             await self.click("hub:files")
-            self.assertIn("hub:upload", self.rendered()[1])
-            await self.click("hub:batch")
+            self.assertNotIn("hub:upload", self.rendered()[1])
+            await bot.createbatch(self.update, self.ctx)
             self.assertEqual(self.ctx.user_data["sin_batch_upload"]["owner_id"], 42)
 
     async def test_list_checkout_double_click_and_verification(self):
@@ -299,11 +297,13 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.update.callback_query = None
         banners.save_banner("welcome", "welcome-photo", 777)
         set_txt.set_native_rich_message("welcome", {"blocks": [{"type":"paragraph","text":"{greeting}, {first_name}"}]})
-        await bot.start(self.update, self.ctx)
-        self.assertIn("&lt;Ayu&gt;", self.api.send_photo.await_args.kwargs["caption"])
-        self.assertEqual(self.api.send_photo.await_args.kwargs["photo"], "welcome-photo")
-        await self.click("hub:home")
-        self.msg.edit_media.assert_awaited_once()
+        with patch.object(set_txt, "send_native_rich_message", new=AsyncMock(return_value={"message_id": 33})) as native:
+            await bot.start(self.update, self.ctx)
+            self.assertIn("<Ayu>", native.await_args.args[2]["blocks"][0]["text"])
+            self.assertEqual(self.api.send_photo.await_args.kwargs["photo"], "welcome-photo")
+            await self.click("hub:home")
+            self.assertEqual(native.await_count, 2)
+            self.assertIsNotNone(native.await_args.kwargs["reply_markup"])
         self.assertEqual(banners.get_banner("welcome"), "welcome-photo")
 
     async def test_support_admin_unreachable_and_restart(self):
@@ -350,12 +350,28 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_files_force_subscribe_and_batch_cancel(self):
         with patch.object(bot, "ADMIN_IDS", {42}), patch.object(bot, "subscription_gate", new=AsyncMock(return_value=False)):
-            await self.click("hub:batch")
+            await bot.createbatch(self.update, self.ctx)
             self.assertNotIn("sin_batch_upload", self.ctx.user_data)
         with patch.object(bot, "ADMIN_IDS", {42}):
-            await self.click("hub:batch")
+            await bot.createbatch(self.update, self.ctx)
             self.q.data = "sin_batch_cancel"
             self.q.edit_message_text = AsyncMock()
             await bot.batch_upload_callback(self.update, self.ctx)
             self.assertNotIn("sin_batch_upload", self.ctx.user_data)
-            self.assertIn("hub:files", callbacks(self.q.edit_message_text.await_args.kwargs["reply_markup"]))
+            self.assertIn("hub:home", callbacks(self.q.edit_message_text.await_args.kwargs["reply_markup"]))
+
+    async def test_no_fileshare_shortcuts_any_user_page(self):
+        import sin_batch
+        for route in ("hub:home","hub:profile","hub:cash","hub:vip:0","district:history",
+                      "district:help","district:listvip","district:bulk_vip","hub:files"):
+            with self.subTest(route=route):
+                await self.click(route)
+                data = self.msg.edit_text.await_args.kwargs["reply_markup"].to_dict()
+                for row in data["inline_keyboard"]:
+                    for button in row:
+                        self.assertNotRegex(button["text"].lower(),
+                            r"file\s*share|my files|file manager|upload file|batch file|download center")
+                        self.assertNotIn(button.get("callback_data"), {
+                            "hub:files","hub:upload","hub:batch","hub:guide","hub:report:file"})
+        self.assertEqual(callbacks(sin_batch.upload_keyboard()),
+                         ["sin_batch_add", "sin_batch_finish", "sin_batch_cancel"])

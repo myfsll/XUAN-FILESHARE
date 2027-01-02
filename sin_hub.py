@@ -29,8 +29,7 @@ def keyboard():
         action("🛒 BORONG VIP", "district:bulk_vip", "success"),
         action("👤 PROFIL", "hub:profile"), action("📦 RIWAYAT", "district:history"),
     ]).inline_keyboard)
-    return build_keyboard(rows + [[action("📁 FILE SHARE", "hub:files")],
-                                  [action("💬 HELP / CUSTOMER SERVICE", "district:help")]])
+    return build_keyboard(rows + [[action("💬 HELP / CUSTOMER SERVICE", "district:help")]])
 
 
 def summary(uid):
@@ -67,11 +66,31 @@ async def show(update, context, banner, text, markup):
     return await banners.render_page(update, context, banner, text, markup, edit=edit)
 
 
+async def template_page(update, context, key, markup, info=None, extra=""):
+    user = update.effective_user
+    banner = "support" if key == "help" else key
+    if not set_txt.get_native_rich_message(key):
+        text = set_txt.render_text(key, user, context.bot, info)
+        return await show(update, context, banner, text + extra, markup)
+    # Telegram native articles cannot be edited with editMessageText/Caption.
+    sent = await set_txt.send_template_message(
+        context.bot, user.id, key, user, info, None if extra else markup, banner_key=banner)
+    if extra:
+        sent = await context.bot.send_message(chat_id=user.id, text=extra.strip(),
+                                              parse_mode="HTML", reply_markup=markup)
+    q = update.callback_query
+    if q and not invoice_message(user.id, q.message.message_id):
+        try:
+            await q.message.edit_reply_markup(reply_markup=None)
+        except TelegramError:
+            log.debug("Previous keyboard unavailable")
+    return SimpleNamespace(**sent) if isinstance(sent, dict) else sent
+
+
 async def home(update, context):
     user = update.effective_user
     profile = await bot.welcome_context(context.bot, user.id)
-    text = set_txt.page_text("welcome", user, context.bot, profile)
-    sent = await show(update, context, "welcome", text, keyboard())
+    sent = await template_page(update, context, "welcome", keyboard(), profile)
     if not isinstance(getattr(sent, "message_id", None), int) and update.callback_query:
         sent = update.callback_query.message
     if isinstance(getattr(sent, "message_id", None), int):
@@ -84,8 +103,7 @@ async def profile(update, context):
     row = db.get_user(user.id) or {}
     stats = await asyncio.to_thread(summary, user.id)
     info = await bot.welcome_context(context.bot, user.id)
-    title = set_txt.page_text("profile", user, context.bot, info)
-    text = (f"{title}\n\n{html.escape(full_name(user))} · {username(user)}\n"
+    text = (f"\n\n{html.escape(full_name(user))} · {username(user)}\n"
             f"User ID · <code>{user.id}</code>\nBergabung · {timestamp(row.get('first_seen'))}\n\n"
             f"<b>Keanggotaan</b>\n👑 VIP aktif · <b>{info['vip_count']}</b>\n"
             f"💰 Cashback · <b>Rp{info['cashback_balance']}</b>\n\n"
@@ -96,7 +114,7 @@ async def profile(update, context):
     markup = build_keyboard([[action("👑 VIP Saya", "hub:vip:0"), action("📦 Riwayat", "hub:orders:p:0")],
                              [action("💰 Cashback", "hub:cash")],
                              *navigation(refresh="hub:profile")])
-    await show(update, context, "profile", text, markup)
+    await template_page(update, context, "profile", markup, info, text)
 
 
 async def membership(update, context, index):
@@ -132,8 +150,7 @@ async def history(update, context, origin="h", index=0):
     stats = await asyncio.to_thread(summary, user.id)
     page, pages = page_bounds(index, stats["orders"])
     orders = shop.list_user_orders(user.id, limit=5, offset=page * 5)
-    title = set_txt.page_text("history", user, context.bot)
-    text = (f"{title}\n\nTotal pesanan · <b>{stats['orders']}</b>\n"
+    text = (f"\n\nTotal pesanan · <b>{stats['orders']}</b>\n"
             f"Lunas · {stats['paid']}    Menunggu · {stats['pending']}\n\n")
     text += "Pilih pesanan untuk melihat detail." if orders else "📭 Kamu belum memiliki riwayat pesanan."
     buttons = [action(f"{indicator(row['status'])} {row['order_ref']} · {rupiah(row['total'])}",
@@ -141,7 +158,7 @@ async def history(update, context, origin="h", index=0):
     rows = list(build_single_column_keyboard(buttons).inline_keyboard)
     rows += pagination(page, pages, lambda i: f"hub:orders:{origin}:{i}")
     rows += navigation("hub:profile" if origin == "p" else None, f"hub:orders:{origin}:{page}")
-    await show(update, context, "history", text, InlineKeyboardMarkup(rows))
+    await template_page(update, context, "history", InlineKeyboardMarkup(rows), extra=text)
 
 
 async def detail(update, context, origin, page, ref, segment=0, verify=False):
@@ -169,50 +186,10 @@ async def detail(update, context, origin, page, ref, segment=0, verify=False):
     await show(update, context, "history", text, InlineKeyboardMarkup(rows))
 
 
-async def files(update, context, mode):
-    user = update.effective_user
-    admin = bot.is_admin(update)
-    duration = max(0, bot.DELETE_AFTER)
-    hours, seconds = divmod(duration, 3600)
-    minutes, seconds = divmod(seconds, 60)
-    interval = " ".join(f"{v} {label}" for v, label in [(hours,"jam"), (minutes,"menit"), (seconds,"detik")] if v) or "0 detik"
-    if mode == "files":
-        text = set_txt.page_text("fileshare", user, context.bot)
-        text += f"\n\n⏳ File kiriman dijadwalkan terhapus setelah <b>{interval}</b>. Tautan bisa dipakai kembali."
-        rows = []
-        if admin:
-            rows += [[action("📤 Upload file", "hub:upload")], [action("📦 Batch file", "hub:batch")]]
-        else:
-            text += "\n\nBuka tautan dari admin untuk menerima file tunggal atau batch. Hanya admin dapat mengunggah."
-        rows += [[action("📖 Panduan", "hub:guide")], *navigation()]
-    elif mode == "guide":
-        text = ("<b>📖 PANDUAN FILE SHARE</b>\n\n1. Buka tautan file atau batch.\n"
-                "2. Bergabunglah ke channel wajib bila diminta, lalu tekan CHECK SUBSCRIPTION.\n"
-                f"3. Akses file dalam {interval}. Perlindungan konten mengikuti pengaturan admin.")
-        rows = navigation("hub:files")
-    elif not admin:
-        text, rows = DENIED, navigation("hub:files")
-    elif mode == "upload":
-        text = ("<b>📤 UPLOAD FILE</b>\n\nKirim media atau dokumen di chat ini. "
-                "Bot akan menyimpan file dan mengirim tautannya.")
-        if context.user_data.get("sin_batch_upload"):
-            text = "Selesaikan atau batalkan sesi batch sebelum mengunggah satu file."
-        rows = navigation("hub:files")
-    else:
-        # The callback has already been acknowledged. Use a message-only gate.
-        target = SimpleNamespace(effective_user=user, effective_chat=update.effective_chat,
-                                 effective_message=update.effective_message, callback_query=None)
-        return await bot.createbatch(target, context)
-    await show(update, context, "fileshare", text, InlineKeyboardMarkup(rows))
-
-
 async def help_page(update, context, notice=""):
-    text = set_txt.page_text("help", update.effective_user, context.bot)
-    if notice:
-        text = notice + "\n\n" + text
     rows = [[action(label, "hub:report:" + key)] for key, label in support.CATEGORIES.items()]
     rows += [[InlineKeyboardButton("Hubungi admin", url="https://t.me/sinserviceorder")], *navigation()]
-    await show(update, context, "support", text, InlineKeyboardMarkup(rows))
+    await template_page(update, context, "help", InlineKeyboardMarkup(rows), extra="\n\n" + notice if notice else "")
 
 
 async def catalog(update, context, mode, index):
@@ -230,7 +207,7 @@ async def catalog(update, context, mode, index):
         if not products:
             text += "\nBelum ada produk aktif."
     else:
-        text = shop._listvip_text(products, update.effective_user)
+        text = None
     buttons = []
     for product in products:
         pid = product["product_id"]
@@ -247,7 +224,10 @@ async def catalog(update, context, mode, index):
         rows += [[action("Kosongkan pilihan", f"hub:clear:{page}", "danger")],
                  [action("Lanjut checkout", "bulk:checkout", "success")]]
     rows += navigation(refresh=f"hub:{mode}:{page}")
-    await show(update, context, "bulkvip" if bulk else "listvip", text, InlineKeyboardMarkup(rows))
+    if not bulk:
+        note = "Periksa foto sampel dan konfirmasi harga sebelum membayar." if products else "Belum ada produk aktif."
+        return await template_page(update, context, "listvip", InlineKeyboardMarkup(rows), extra="\n\n" + note)
+    await show(update, context, "bulkvip", text, InlineKeyboardMarkup(rows))
 
 
 ALIASES = {"district:menu": "home", "district:history": "orders:h:0",
@@ -312,7 +292,7 @@ async def dispatch(update, context):
     if route == "cash":
         return await wallet(update, context)
     if route in {"files", "upload", "batch", "guide"}:
-        return await files(update, context, route)
+        return await home(update, context)
     if route == "help":
         return await help_page(update, context)
     if route.startswith("report:") and route[7:] in support.CATEGORIES:

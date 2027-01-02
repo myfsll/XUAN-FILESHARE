@@ -1,5 +1,16 @@
 # Changelog
 
+## SIN-HUB V1.2 — Advanced FileShare · 2 Januari 2027
+
+Berdasarkan V1.1 pada commit 3e144c3 di SIN-HUB.
+
+- Beranda lima tombol. Semua pintasan FileShare pengguna dihilangkan. Tombol operasional dan administrasi tetap tersedia.
+- Artikel native dipertahankan bersama banner terpisah, posisi entitas UTF-16 diperbarui dan media storage disalin dengan caption aslinya.
+- Tautan acak, kedaluwarsa, kuota atomik, password, pembatasan percobaan, konfirmasi, pencabutan dan audit perubahan.
+- Pengiriman single, batch, CodeX dan Force Subscribe menggunakan pemeriksaan yang sama. Jurnal per item mendukung /resume tanpa mengulang status sukses atau tidak pasti.
+- Backup sebelum migrasi, statistik dan pencarian pemilik. Jadwal lama tanpa bukti jenis pesan ditahan. /deletefile dan /deletebatch menonaktifkan tautan setelah konfirmasi.
+- Tidak ada dependency atau variabel baru. Lihat README untuk dampak rollback. Logika transaksi KiPay dan hak akses produk tetap terpisah.
+
 ## SIN-HUB V1.1 — Interface & Navigation · 2 Januari 2027
 
 Perubahan dari V1.0 (`38a84cb`) pada branch `SIN-HUB`.

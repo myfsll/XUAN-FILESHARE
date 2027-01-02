@@ -1,6 +1,38 @@
-# SIN-HUB V1.1 — Interface & Navigation
+# SIN-HUB V1.2 — Advanced FileShare
 
-SIN-HUB menyatukan toko VIP, profil, riwayat pesanan, File Share dan bantuan dalam satu bot Telegram. [Lihat 19 contoh tampilan hasil pengujian](docs/SIN_HUB_V1_1.md) dan [catatan perubahan](CHANGELOG.md).
+Bot Telegram untuk SIN DISTRICT, VIP, profil, pesanan, bantuan dan distribusi berkas. Lihat [riwayat perubahan](CHANGELOG.md) serta [panduan deployment](#deployment-di-bot-hostingnet).
+
+## Aturan permanen hingga versi terakhir
+
+- **PRESERVE RICH MESSAGE**. Pertahankan payload native, artikel, tabel, entitas pesan dan caption, emoji premium beserta ID, HTML, format teks, gaya tombol, template dan banner admin. Gunakan set_txt.py. Placeholder native menyesuaikan offset UTF-16. Untuk artikel native yang tidak dapat diedit sebagai caption, bot mengirim foto terpisah dan artikel melalui sendRichMessage. Informasi dinamis tambahan dapat dikirim dengan keyboard di pesan pendamping. Media storage menggunakan copy_message tanpa menimpa caption. Pastikan bot mendukung metode native sebelum mengaktifkan template tersebut.
+- **NO FILESHARE BUTTON ON USER MENU**. Semua menu pengguna, bantuan, navigasi, keyboard dinamis dan Mini App mendatang harus bebas pintasan FileShare, My Files, File Manager, Upload File, Batch File dan Download Center. Pertahankan tombol operasional pada alur aktif, perintah, kontrol admin, deep-link, serta Force Subscribe. Perubahan kedua aturan ini memerlukan instruksi eksplisit pemilik. Lihat [AGENTS.md](AGENTS.md).
+
+## Tautan dan perintah V1.2
+
+Admin mengirim media dalam chat pribadi atau memakai /createbatch. Untuk pesan storage yang diteruskan, balas dengan /genlink. Kode adalah bagian sesudah ?start= pada tautan. Gunakan kode batch b_… untuk mengelola batch. Default permanen, tanpa password dan tanpa batas. Kode SQLite, b_ dan CodeX lama tetap dikenali. Kode storage lama tanpa pemilik hanya dapat dikelola admin. Jangan ganti CHANNEL_ID. Alias CodeX yang bertumpang tindih dengan sumber terproteksi dapat ditolak agar kebijakan tidak bisa dilewati.
+
+| Perintah | Akses dan fungsi |
+| --- | --- |
+| /linkinfo KODE | Pemilik atau admin melihat metadata, waktu WIB, status dan kuota. |
+| /setexpire KODE DURASI | Pilih 10m, 30m, 1h, 6h, 12h, 24h, 1d, 3d, 7d, 30d atau permanent. Waktu mulai ketika dikonfirmasi. |
+| /setlimit KODE JUMLAH | Angka positif hingga 9 digit atau unlimited. Hitungan sukses sebelumnya tetap berlaku. |
+| /setpassword KODE | Kirim 8–128 karakter lewat pesan privat berikutnya. Jangan memakai password akun lain. Pesan dihapus jika Telegram mengizinkan. |
+| /removepassword KODE | Hapus perlindungan password. |
+| /revoke KODE, /restore KODE | Nonaktifkan atau pulihkan akses. Masa berlaku dan kuota tetap berlaku. |
+| /resume [SESI] | Tampilkan hingga lima sesi pribadi yang dapat diteruskan atau lanjutkan satu sesi setelah verifikasi ulang. |
+| /filestats, /storageinfo | Statistik admin, estimasi byte dari metadata dan antrean penghapusan. Ukuran aktual kapasitas Telegram tidak tersedia. |
+| /topfiles [HALAMAN], /deliveries [HALAMAN] | Peringkat pengiriman dan sesi bermasalah, sepuluh baris per halaman mulai dari 1. |
+| /ownerfiles ID [HALAMAN] | Admin mencari kode berdasarkan ID pemilik. |
+
+Perubahan kebijakan memerlukan hak pemilik atau ADMIN_IDS dan konfirmasi sekali pakai selama lima menit. Callback share:y dan share:n membawa nonce. Gunakan /cancel selama input password. Password disimpan sebagai hash scrypt dengan salt acak. Lima kesalahan per akun dan tautan dalam sepuluh menit memicu jeda sepuluh menit. Draf input dan konfirmasi hilang saat restart.
+
+## Migrasi dan pemulihan V1.2
+
+1. Ikuti [prosedur update](#deployment-di-bot-hostingnet). Tidak ada variabel atau dependency runtime tambahan. Sediakan ruang untuk backup dan WAL. Saat startup pertama dengan database lama, bot membuat pre-v12-*.sqlite3 di sebelah database melalui SQLite Backup API dan memeriksa quick_check sebelum migrasi. Simpan salinan terenkripsi di luar hosting. Database memuat data pelanggan dan hash.
+2. Migrasi transaksional menambah share_links, share_sessions, share_audit, share_failures, kolom status dan identitas item di delivery_events, penanda delivery di pending_deletions, dan indeks. Data waktu disimpan dalam UTC. Jumlah akses terverifikasi per tautan dihitung sejak V1.2. Riwayat lama dan penghitung batch lama tetap disimpan. Kunci welcome_message yang sudah pensiun diarsipkan terpisah dari template aktif.
+3. Satu proses polling menjalankan paling banyak empat sesi sekaligus, satu per pengguna. Setiap sesi mengirim berurutan. Reservasi memakai BEGIN IMMEDIATE. Batch memakai satu akses pada sukses pertama. Kegagalan pasti tanpa sukses melepaskan reservasi. RetryAfter mengikuti waktu tunggu Telegram dengan batas tiga percobaan per item. Untuk jeda panjang, lanjutkan lewat /resume. Periksa /deliveries setelah restart. PROCESSING yang terputus menjadi UNKNOWN. Verifikasi penerimaan bersama pengguna sebelum memutuskan tindakan manual. Item UNKNOWN tidak dikirim ulang dan reservasi yang belum terhitung tetap ditahan.
+4. Jadwal baru mengikuti DELETE_AFTER dalam detik, hanya untuk pengiriman privat yang tercatat sukses. Worker memproses 25 jadwal per siklus. Entri sebelum V1.2 tanpa bukti jenis pesan ditahan karena antrean lama juga memuat instruksi pembayaran. File yang telanjur terkirim mungkin perlu dihapus sendiri oleh penerima. Sumber storage serta item batch batal tetap tersimpan.
+5. Jika rollback diperlukan, hentikan bot dan ambil snapshot terbaru terlebih dahulu. Versi V1.1 tidak menegakkan kebijakan V1.2 dan tidak memfilter jadwal lama. Jangan membuka akses publik dengan kode lama selama ada tautan terbatas. Uji pemulihan pada salinan terisolasi, rekonsiliasi transaksi dan saldo sesudah snapshot, lalu periksa integritas dan izin sebelum membuka layanan. Jangan menimpa database aktif atau mencampur file WAL dari snapshot berbeda.
 
 ## Panduan pengguna dan admin
 
@@ -22,8 +54,8 @@ SIN-HUB menyatukan toko VIP, profil, riwayat pesanan, File Share dan bantuan dal
 - **Profil** membaca tanggal pertama yang tersimpan, saldo wallet yang sama dan keanggotaan Telegram per channel produk aktif. Beberapa produk dalam satu channel dihitung sekali. Pemeriksaan dilakukan dalam kelompok maksimal empat. Jika pemeriksaan sebagian gagal, jumlah hanya mencakup keanggotaan yang terkonfirmasi.
 - **Riwayat** mengurutkan pesanan terbaru lebih dahulu. Total belanja menghitung nilai order setelah diskon dan cashback satu kali per invoice yang cocok dan berstatus paid, dengan status pesanan paid, preparing, delivering, delivery_failed atau completed. Kode unik QRIS tidak masuk total belanja. Status pengiriman dapat berbeda dari status pembayaran. 🟢 selesai, 🟡 menunggu, 🔵 diproses, 🔴 gagal, ⚫ kedaluwarsa, ⚪ dibatalkan.
 - **Refresh** hanya membaca status lokal. Pilih **Verifikasi KiPay** pada detail transaksi yang masih menunggu untuk meminta sinkronisasi gateway secara eksplisit. Hanya pembayaran terverifikasi yang dapat memicu pengiriman. Membuka beranda dari QRIS mempertahankan pesan invoice.
-- **File Share** menampilkan panduan dan waktu penghapusan sesuai DELETE_AFTER. Upload dan batch tetap khusus admin. Gunakan chat pribadi dan penuhi Force Subscribe. Akses lama tidak berubah.
-- **Pusat bantuan** menerima laporan pembayaran, VIP, pesanan, File Share dan bug. Kirim satu pesan teks hingga 1.000 karakter, periksa pratinjau, lalu pilih Kirim atau Batal. Hindari menulis kredensial. Draf aktif disimpan di memori hingga 10 menit, maksimal 256 sesi. Draf hilang saat restart. Laporan terkonfirmasi tersimpan di SQLite dan bisa dibaca admin meskipun notifikasi gagal.
+- **File Share** berjalan melalui perintah, media dan tautan. Upload dan batch tetap khusus admin. Gunakan chat pribadi dan penuhi Force Subscribe. Akses lama tidak berubah.
+- **Pusat bantuan** menerima laporan pembayaran, VIP, pesanan dan bug. Kirim satu pesan teks hingga 1.000 karakter, periksa pratinjau, lalu pilih Kirim atau Batal. Hindari menulis kredensial. Draf aktif disimpan di memori hingga 10 menit, maksimal 256 sesi. Draf hilang saat restart. Laporan terkonfirmasi tersimpan di SQLite dan bisa dibaca admin meskipun notifikasi gagal.
 
 ### Rute tombol
 
@@ -35,12 +67,12 @@ SIN-HUB menyatukan toko VIP, profil, riwayat pesanan, File Share dan bantuan dal
 | `hub:profile`, `hub:cash`, `hub:vip:N` | Profil, aktivitas cashback dan keanggotaan. |
 | `district:history`, `district:track:REF`, `hub:orders`, `hub:detail`, `hub:part` | Riwayat dan detail lokal. Asal h atau p dan nomor halaman disimpan dalam tombol untuk navigasi setelah restart. |
 | `hub:verify` | Verifikasi eksplisit pesanan milik pengguna. |
-| `hub:files`, `hub:guide`, `hub:upload`, `hub:batch` | File Share dan alur unggah lama. |
+| `hub:files`, `hub:guide`, `hub:upload`, `hub:batch` | Tombol lama kembali ke beranda. |
 | `district:help`, `hub:report`, `hub:send`, `hub:stop`, `reports:N` | Bantuan, draf, konfirmasi, batal dan pembacaan laporan khusus admin. |
 
 Nomor halaman dimulai dari nol. Tautan lama dan callback LIST VIP, BORONG VIP dan pembatalan invoice tetap diterima. Tampilan warna tombol bergantung pada aplikasi Telegram.
 
-### Upgrade dari V1.0
+### Riwayat upgrade V1.0 ke V1.1
 
 Tidak ada environment variable atau dependency runtime baru. Startup menambahkan tabel `hub_reports` dan indeks `idx_order_qris` serta `idx_order_instruction`. Pertahankan direktori SQLite. Cek ruang disk, batasi akses backup karena berisi laporan pelanggan, dan gunakan satu instance polling. Sesudah update, uji juga `/profile`, `/order`, navigasi dari banner, serta satu laporan uji di bot sandbox.
 
@@ -59,7 +91,7 @@ Tidak ada environment variable atau dependency runtime baru. Startup menambahkan
 - Startup menambahkan tabel `pending_deletions` dan indeks tanpa mengganti database. Satu worker membaca maksimal 25 jadwal tiap siklus, melindungi menu aktif dan mencoba ulang hingga tiga kali pada gangguan jaringan. Jadwal yang sudah ada di memori versi lama tidak bisa dipulihkan.
 - Broadcast memakai halaman 100 penerima. Broadcast terputus berstatus `partial` saat startup. Periksa `/broadcaststats` sebelum mengirim lagi.
 - Untuk invoice yang masih pending, gunakan Verifikasi KiPay atau `/kipaystatus`. Selalu periksa gateway sebelum mengulang transaksi. Jika Telegram timeout saat pengiriman, periksa penerimaan akses terlebih dahulu. Gunakan `/district_retry <ORDER_REF>` hanya jika diperlukan. Status delivering memiliki masa tunggu 10 menit. Jika order terminal menerima pembayaran terlambat, admin perlu menanganinya secara manual.
-- Rollback dilakukan dengan menghentikan bot, mencadangkan kondisi terbaru dan kembali ke commit sebelumnya pada branch yang sama. Pertahankan data terbaru. Pulihkan backup lama hanya setelah rekonsiliasi transaksi baru.
+- Rollback dilakukan dengan menghentikan bot, mencadangkan kondisi terbaru dan mengikuti prosedur pemulihan V1.2 di atas. Pertahankan data terbaru. Pulihkan backup lama hanya setelah rekonsiliasi transaksi baru.
 
 ## Verifikasi lokal
 
@@ -145,8 +177,8 @@ Notes:
 - `/broadcast <TEXT>` currently supports text payloads only and requires confirmation. FloodWait is retried; delivery results are recorded.
 - `/setlogchannel` stores the configured ID, but automatic forwarding of logs is not yet wired.
 - `/storage` reports file sizes recorded from uploaded Telegram metadata; it is not a Telegram cloud-storage quota measurement.
-- `/deletefile` checks batch references and, when available, removes the stored Telegram message before removing the file index.
-- `/cleanup` removes expired in-memory batch sessions and their orphaned storage messages when Telegram deletion succeeds; active batches and referenced files are preserved.
+- `/deletefile` checks batch references and asks for confirmation before revoking the link. The source and index are retained.
+- `/cleanup` clears expired in-memory batch sessions and retains the storage messages and private indexes.
 - A hosting restart command is intentionally not exposed because restart behavior depends on the hosting supervisor.
 - Keep the hosting volume persistent so the SQLite database and backups survive container replacement.
 

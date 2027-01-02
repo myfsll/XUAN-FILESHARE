@@ -5,7 +5,6 @@ from telegram import InlineKeyboardMarkup
 from keyboard_layout import navigation
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
-from telegram.error import TelegramError, RetryAfter
 import sin_fileshare_db as db
 import sin_media
 
@@ -16,32 +15,18 @@ def upload_keyboard():
         [InlineKeyboardButton("❌ Batal", callback_data="sin_batch_cancel")],
     ])
 
-async def deliver_file(bot, chat_id, item):
-    kwargs = {
-        "caption": item.get("caption"),
-        "protect_content": db.get_setting("protect_content", "OFF") == "ON",
-    }
-    for attempt in range(2):
-        try:
-            return await sin_media.send_media(
-                bot, chat_id, item["file_id"], item["file_type"], **kwargs
-            )
-        except RetryAfter as wait:
-            if attempt:
-                raise
-            delay = wait.retry_after
-            await asyncio.sleep((delay.total_seconds() if hasattr(delay, "total_seconds") else float(delay)) + 1)
+async def deliver_file(bot, chat_id, item, protected):
+    # Server-side copies preserve original captions, entities and custom emoji.
+    if item.get("storage_message_id") and item.get("storage_chat_id"):
+        return await bot.copy_message(chat_id=chat_id, from_chat_id=int(item["storage_chat_id"]),
+                                      message_id=item["storage_message_id"], protect_content=protected)
+    return await sin_media.send_media(bot, chat_id, item["file_id"], item["file_type"],
+                                      caption=item.get("caption"), protect_content=protected)
 
 
 async def discard_session(session, bot):
-    for code in session.get("codes", []):
-        stored = db.get_file(code)
-        if stored and stored.get("storage_message_id") and stored.get("storage_chat_id"):
-            try:
-                await bot.delete_message(chat_id=stored["storage_chat_id"], message_id=stored["storage_message_id"])
-            except TelegramError:
-                pass
-        db.delete_file_if_unreferenced(code)
+    # Keep the private index so legacy CodeX ranges cannot publish cancelled uploads.
+    session["codes"].clear()
 
 
 async def begin(update, context, gate):
@@ -66,6 +51,8 @@ async def capture(update, context, bot, gate, storage_channel_id):
         return True
     session = context.user_data.get("sin_batch_upload")
     if not session: return False
+    if session["owner_id"] != update.effective_user.id:
+        return True
     if asyncio.get_running_loop().time() - session["created"] > 7200:
         await discard_session(session, bot)
         context.user_data.pop("sin_batch_upload", None)
@@ -84,10 +71,10 @@ async def capture(update, context, bot, gate, storage_channel_id):
         if not stored_media:
             raise ValueError("Tipe media Telegram tidak didukung")
         media, _ = sin_media.get_media(msg)
-        code = secrets.token_urlsafe(9)
+        code = "i_" + secrets.token_urlsafe(18)
         db.save_file(code, stored_media.file_id, kind, forwarded.caption, owner_id=update.effective_user.id,
                      file_name=getattr(media, "file_name", None), file_size=getattr(media, "file_size", None),
-                     storage_message_id=forwarded.message_id, storage_chat_id=storage_channel_id)
+                     storage_message_id=forwarded.message_id, storage_chat_id=storage_channel_id, kind="item")
         session["codes"].append(code)
         await status.edit_text(f"✅ File diterima: {len(session['codes'])}/{limit}", reply_markup=upload_keyboard())
     except Exception:
@@ -99,7 +86,7 @@ async def capture(update, context, bot, gate, storage_channel_id):
 async def action(update, context, bot, bot_username):
     q = update.callback_query
     session = context.user_data.get("sin_batch_upload")
-    if session and q.from_user.id != session["owner_id"]:
+    if q.message.chat_id != q.from_user.id or (session and q.from_user.id != session["owner_id"]):
         await q.answer("Sesi ini milik pengguna lain.", show_alert=True)
         return
     await q.answer()
@@ -107,7 +94,7 @@ async def action(update, context, bot, bot_username):
         await discard_session(session, bot)
         context.user_data.pop("sin_batch_upload", None)
         session = None
-    nav = InlineKeyboardMarkup(navigation("hub:files"))
+    nav = InlineKeyboardMarkup(navigation())
     if q.data == "sin_batch_cancel":
         if session:
             await discard_session(session, bot)
@@ -121,7 +108,7 @@ async def action(update, context, bot, bot_username):
         if not session["codes"]:
             await q.edit_message_text("Batch kosong. Kirim minimal satu file atau batalkan.", reply_markup=upload_keyboard()); return
         batch_id = "B" + secrets.token_hex(5).upper()
-        token = "b_" + secrets.token_urlsafe(12)
+        token = "b_" + secrets.token_urlsafe(18)
         db.save_batch(batch_id, token, update.effective_user.id, session["codes"])
         context.user_data.pop("sin_batch_upload", None)
         username = bot_username
@@ -131,16 +118,3 @@ async def action(update, context, bot, bot_username):
         await q.edit_message_text(
             f"✅ <b>Batch berhasil dibuat</b>\nBatch ID: <code>{batch_id}</code>\nJumlah file: {len(session['codes'])}\nTautan pribadi\n<code>{link}</code>",
             parse_mode=ParseMode.HTML, reply_markup=nav)
-
-async def deliver_batch(bot, context, chat_id, batch, user_id):
-    ok = failed = 0
-    db.record_batch_access(batch["batch_id"])
-    for item in batch["files"]:
-        try:
-            sent = await deliver_file(bot, chat_id, item)
-            db.record_delivery(user_id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
-            ok += 1
-        except TelegramError:
-            db.record_delivery(user_id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
-            failed += 1
-    return ok, failed
