@@ -8,7 +8,7 @@ from rich_text_engine import entities_to_html, entities_json, message_to_html, s
 class RichTextEngineTests(unittest.TestCase):
     def test_utf16_offsets_preserve_custom_emoji_after_astral_character(self):
         entity = SimpleNamespace(
-            type="custom_emoji", offset=1, length=2,
+            type="custom_emoji", offset=2, length=2,
             custom_emoji_id="5368324170671202286", url=None, language=None, user=None,
         )
         rendered = entities_to_html("😀👍!", [entity])
