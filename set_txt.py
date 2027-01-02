@@ -73,6 +73,7 @@ def set_text(key, value):
     validate_text(value)
     db.set_setting("txt_" + key, value)
     db.set_setting("txt_entities_" + key, "[]")
+    db.set_setting("txt_rich_" + key, "")
 
 
 def set_rich_text(key, value, entities=()):
@@ -84,6 +85,7 @@ def set_rich_text(key, value, entities=()):
         for setting_key, setting_value in (
             ("txt_" + key, value),
             ("txt_entities_" + key, entities_json(entities)),
+            ("txt_rich_" + key, ""),
         ):
             conn.execute(
                 """INSERT INTO settings(key,value) VALUES(?,?)
@@ -502,7 +504,7 @@ async def callback(update, context):
     if action.startswith("save:"):
         key = action.split(":", 1)[1]
         pending = context.user_data.get(SESSION_KEY) or {}
-        if key not in DEFAULTS or pending.get("key") != key or pending.get("admin_id") != q.from_user.id or not pending.get("draft"):
+        if key not in DEFAULTS or pending.get("key") != key or pending.get("admin_id") != q.from_user.id or not (pending.get("draft") or pending.get("draft_rich_message")):
             await q.edit_message_text("Draft tidak ditemukan atau sesi sudah berakhir.", reply_markup=_menu())
             return
         try:
