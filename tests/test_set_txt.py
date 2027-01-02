@@ -152,10 +152,14 @@ class SetTxtTests(unittest.TestCase):
         text_handlers = [
             (handler, group)
             for handler, group in application.handlers
-            if getattr(handler, "callback", None) is set_txt.text_input
+            if (
+                getattr(handler, "callback", None) is set_txt.text_input
+                or getattr(handler, "_callback", None) is set_txt.text_input
+            )
         ]
         self.assertEqual(len(text_handlers), 1)
         self.assertEqual(text_handlers[0][1], 4)
+        self.assertTrue(hasattr(text_handlers[0][0], "filters"))
 
 
 
