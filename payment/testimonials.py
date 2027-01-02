@@ -98,6 +98,7 @@ def build_testimonial(order, payment, user):
         "<pre>" + receipt_lines + "</pre>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "Terima kasih sudah order layanan\n"
+        "<b>Pengen Order Cepat?</b>\n"
         "<b>𝗢𝗿𝗱𝗲𝗿 𝗸𝗹𝗶𝗰𝗸 𝘁𝗼𝗺𝗯𝗼𝗹 𝗱𝗶 𝗯𝗮𝘄𝗮𝗵</b>"
     )
 
