@@ -135,11 +135,85 @@ def parse_pipe_table(text):
     return "\n".join(output)
 
 
+def _utf16_units(value):
+    return len(value.encode("utf-16-le")) // 2
+
+
 def message_to_html(text, entities=()):
-    """Preserve native formatting/custom emoji; render plain Markdown pipe tables."""
-    if entities:
-        return entities_to_html(text, entities)
-    return parse_pipe_table(text)
+    """Preserve Telegram entities and render Markdown pipe tables in the same article.
+
+    Entity-bearing table cells are left untouched rather than silently dropping
+    custom emoji or formatting. Formatting elsewhere in the article is retained.
+    """
+    text = str(text or "")
+    if not entities:
+        return parse_pipe_table(text)
+    raw = serialize_entities(entities) if not isinstance(entities[0], dict) else list(entities)
+    lines = text.splitlines(keepends=True)
+    blocks = []
+    cursor = 0
+    active_start = None
+    active_lines = []
+    for line in lines:
+        is_table_line = "|" in line
+        if is_table_line:
+            if active_start is None:
+                active_start = cursor
+                active_lines = []
+            active_lines.append(line)
+        elif active_start is not None:
+            if len(active_lines) >= 2:
+                blocks.append((active_start, cursor, "".join(active_lines)))
+            active_start = None
+            active_lines = []
+        cursor += len(line)
+    if active_start is not None and len(active_lines) >= 2:
+        blocks.append((active_start, len(text), "".join(active_lines)))
+    if not blocks:
+        return entities_to_html(text, raw)
+
+    # If an entity intersects a table, preserve the entire source article's
+    # native entities; converting only part would risk losing entity semantics.
+    for start, end, _ in blocks:
+        start_units, end_units = _utf16_units(text[:start]), _utf16_units(text[:end])
+        if any(int(e.get("offset", 0)) < end_units and
+               int(e.get("offset", 0)) + int(e.get("length", 0)) > start_units
+               for e in raw):
+            return entities_to_html(text, raw)
+
+    output = []
+    cursor = 0
+    for start, end, table_text in blocks:
+        if start > cursor:
+            prefix = text[cursor:start]
+            base = _utf16_units(text[:cursor])
+            local = []
+            for entity in raw:
+                e_start = int(entity.get("offset", 0))
+                e_end = e_start + int(entity.get("length", 0))
+                prefix_units = _utf16_units(prefix)
+                if e_start >= base and e_end <= base + prefix_units:
+                    item = dict(entity)
+                    item["offset"] = e_start - base
+                    local.append(item)
+            output.append(entities_to_html(prefix, local))
+        rendered = parse_pipe_table(table_text.rstrip("\\n"))
+        output.append(rendered + ("\\n" if table_text.endswith("\\n") else ""))
+        cursor = end
+    if cursor < len(text):
+        suffix = text[cursor:]
+        base = _utf16_units(text[:cursor])
+        suffix_units = _utf16_units(suffix)
+        local = []
+        for entity in raw:
+            e_start = int(entity.get("offset", 0))
+            e_end = e_start + int(entity.get("length", 0))
+            if e_start >= base and e_end <= base + suffix_units:
+                item = dict(entity)
+                item["offset"] = e_start - base
+                local.append(item)
+        output.append(entities_to_html(suffix, local))
+    return "".join(output)
 
 
 def entities_json(entities):
