@@ -425,12 +425,18 @@ def page_text(key, user=None, bot=None, context=None):
     return render_text(key, user, bot, context)
 
 
-async def send_template_message(bot, chat_id, key, user=None, context=None, reply_markup=None, *, banner_key=None):
-    """Send native RichMessage when configured; retain the existing HTML path for legacy templates."""
+async def send_template_message(bot, chat_id, key, user=None, context=None, reply_markup=None, *, banner_key=None, extra=""):
+    """Send the template and its keyboard as one message, preserving native RichMessage blocks."""
     from rich_text_engine import render_rich_message
     native = get_native_rich_message(key)
     if native is not None:
         payload = render_rich_message(native, _placeholder_values(user, bot, context))
+        if extra and extra.strip():
+            # Extra page copy must be part of this same native message, never a
+            # second text message that separates the editable content from its buttons.
+            plain_extra = html.unescape(re.sub(r"<[^>]*>", "", extra)).strip()
+            if plain_extra:
+                payload.setdefault("blocks", []).append({"type": "paragraph", "text": plain_extra})
         if banner_key or key == "welcome":
             from sin_banners import get_banner
             from telegram.error import BadRequest
@@ -443,10 +449,10 @@ async def send_template_message(bot, chat_id, key, user=None, context=None, repl
         return await send_native_rich_message(bot, chat_id, payload, reply_markup=reply_markup)
     if key == "welcome":
         from sin_banners import send_page
-        return await send_page(bot, chat_id, key, render_text(key, user, bot, context), reply_markup)
+        return await send_page(bot, chat_id, key, render_text(key, user, bot, context) + extra, reply_markup)
     return await bot.send_message(
         chat_id=chat_id,
-        text=render_text(key, user=user, bot=bot, context=context),
+        text=render_text(key, user=user, bot=bot, context=context) + extra,
         reply_markup=reply_markup,
         parse_mode=ParseMode.HTML,
     )
