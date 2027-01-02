@@ -322,7 +322,7 @@ async def callback(update, context):
         key = action.split(":", 1)[1]
         pending = context.user_data.get(SESSION_KEY) or {}
         if key not in DEFAULTS or pending.get("key") != key or pending.get("admin_id") != q.from_user.id or not pending.get("draft"):
-            await q.answer("Draft tidak ditemukan atau sesi sudah berakhir.", show_alert=True)
+            await q.edit_message_text("Draft tidak ditemukan atau sesi sudah berakhir.", reply_markup=_menu())
             return
         try:
             import json
@@ -376,18 +376,18 @@ async def callback(update, context):
         await q.edit_message_text(
             "<b>RESET TEXT</b>\nPilih konfigurasi yang ingin dikembalikan ke default.",
             parse_mode=ParseMode.HTML,
-            reply_markup=_kb([
-                [("RESET ALL TEXT", "reset:all")],
-                [("RESET WELCOME", "reset:welcome"), ("RESET LIST VIP", "reset:listvip")],
-                [("CANCEL", "menu")],
-            ]),
+            reply_markup=_kb(
+                [[("RESET ALL TEXT", "reset:all")]]
+                + [[("RESET " + LABELS[key], "reset:" + key)] for key in DEFAULTS]
+                + [[("CANCEL", "menu")]]
+            ),
         )
     elif action.startswith("reset:"):
         target = action.split(":", 1)[1]
         if target == "all":
             reset_all()
             message = "✅ Seluruh teks berhasil di-reset ke default."
-        elif target in {"welcome", "listvip"}:
+        elif target in DEFAULTS:
             reset_text(target)
             message = f"✅ {LABELS[target]} berhasil di-reset ke default."
         else:
