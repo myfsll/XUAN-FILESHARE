@@ -16,7 +16,7 @@ import sin_banners as banners
 import sin_district as shop
 import sin_fileshare_db as db
 import sin_support as support
-from keyboard_layout import (action, build_two_column_keyboard, build_adaptive_keyboard,
+from keyboard_layout import (action, build_two_column_keyboard,
                              build_single_column_keyboard, build_keyboard, navigation, pagination)
 from sin_ui import DENIED, ERROR, EXPIRED, full_name, indicator, page_bounds, rupiah, timestamp, username
 
@@ -27,7 +27,7 @@ def keyboard():
     rows = list(build_two_column_keyboard([
         action("👑 LIST VIP", "district:listvip", "success"),
         action("🛒 BORONG VIP", "district:bulk_vip", "success"),
-        action("👤 PROFIL", "hub:profile"), action("📦 RIWAYAT", "district:history"),
+        action("👤 PROFIL", "hub:profile"), action("📦 RIWAYAT ORDER", "district:history"),
     ]).inline_keyboard)
     return build_keyboard(rows + [[action("💬 HELP / CUSTOMER SERVICE", "district:help")]])
 
@@ -68,9 +68,12 @@ async def show(update, context, banner, text, markup):
 
 async def template_page(update, context, key, markup, info=None, extra=""):
     user = update.effective_user
-    banner = "support" if key == "help" else key
+    banner = {"help": "support", "order": "history"}.get(key, key)
     if not set_txt.get_native_rich_message(key):
         text = set_txt.render_text(key, user, context.bot, info)
+        if extra and len((text + extra).encode("utf-16-le")) > 8192:
+            await show(update, context, banner, text, None)
+            return await context.bot.send_message(chat_id=user.id, text=extra, reply_markup=markup, parse_mode="HTML")
         return await show(update, context, banner, text + extra, markup)
     # Telegram native articles cannot be edited with editMessageText/Caption.
     sent = await set_txt.send_template_message(
@@ -100,17 +103,23 @@ async def profile(update, context):
     row = db.get_user(user.id) or {}
     stats = await asyncio.to_thread(summary, user.id)
     info = await bot.welcome_context(context.bot, user.id)
-    text = (f"\n\n{html.escape(full_name(user))} · {username(user)}\n"
-            f"User ID · <code>{user.id}</code>\nBergabung · {timestamp(row.get('first_seen'))}\n\n"
-            f"<b>Keanggotaan</b>\n👑 VIP aktif · <b>{info['vip_count']}</b>\n"
-            f"💰 Cashback · <b>Rp{info['cashback_balance']}</b>\n\n"
-            f"<b>Statistik</b>\nTotal pesanan · {stats['orders']}\n"
-            f"Pesanan lunas · {stats['paid']}\nTotal belanja · <b>{rupiah(stats['spending'])}</b>")
+    text = (
+        f"\n\n{html.escape(full_name(user))} · {username(user)}\n"
+        f"User ID · <code>{user.id}</code>\nBergabung · {timestamp(row.get('first_seen'))}\n\n"
+        f"<b>Keanggotaan</b>\n👑 VIP aktif · <b>{info['vip_count']}</b>\n"
+        f"💰 Cashback · <b>Rp{info['cashback_balance']}</b>\n\n"
+        f"<b>Statistik</b>\nTotal pesanan · {stats['orders']}\n"
+        f"Pesanan lunas · {stats['paid']}\nTotal belanja · <b>{rupiah(stats['spending'])}</b>"
+    )
     if info.get("unverified"):
         text += "\n\nSebagian keanggotaan belum dapat diperiksa."
-    markup = build_keyboard([[action("👑 VIP Saya", "hub:vip:0"), action("📦 Riwayat", "hub:orders:p:0")],
-                             [action("💰 Cashback", "hub:cash")],
-                             *navigation(refresh="hub:profile")])
+    markup = build_keyboard(
+        [
+            [action("👑 VIP Saya", "hub:vip:0"), action("📦 Riwayat", "hub:orders:p:0")],
+            [action("💰 Cashback", "hub:cash"), action("❤️ Favorit", "hub:s:listvip:fav:profile")],
+            *navigation(refresh="hub:profile"),
+        ]
+    )
     await template_page(update, context, "profile", markup, info, text)
 
 
@@ -163,8 +172,13 @@ async def detail(update, context, origin, page, ref, segment=0, verify=False):
     if not order:
         return await show(update, context, "history", DENIED, InlineKeyboardMarkup(navigation()))
     notice = ""
-    if verify and order["payment_trx_id"] and order["status"] in {"awaiting_payment", "cancellation_requested"}:
+    if (
+        verify
+        and order["payment_trx_id"]
+        and order["status"] in {"awaiting_payment", "cancellation_requested"}
+    ):
         from payment.kipay import KipayError
+
         try:
             order = await shop.refresh_order_payment(context.application, ref)
         except (KipayError, TelegramError, ValueError):
@@ -172,15 +186,28 @@ async def detail(update, context, origin, page, ref, segment=0, verify=False):
     rows = []
     if order["payment_trx_id"] and order["status"] in {"awaiting_payment", "cancellation_requested"}:
         rows.append([action("💳 Verifikasi KiPay", f"hub:verify:{origin}:{page}:{ref}")])
+    if order.get("qr_consent") and order.get("checkout_mode") and order["status"] == "awaiting_payment":
+        import district_ui
+
+        rows += district_ui.approval_buttons(order)
     rows += navigation(f"hub:orders:{origin}:{page}", f"hub:detail:{origin}:{page}:{ref}")
-    text = notice + shop.format_order(order)
-    if len(text.encode("utf-16-le")) > 8000:
-        # Long receipts keep every line without splitting HTML tags or entities.
-        plain = html.unescape(re.sub(r"<[^>]+>", "", text))
-        section, pages = page_bounds(segment, len(plain), 1800)
-        text = f"<b>Pesanan · {html.escape(ref)}</b>\n" + html.escape(plain[section*1800:section*1800+1800])
-        rows = pagination(section, pages, lambda i: f"hub:part:{origin}:{page}:{i}:{ref}") + rows
-    await show(update, context, "history", text, InlineKeyboardMarkup(rows))
+    # Slice receipt rows, never the owner's HTML or native article.
+    items = order["items"]
+    section, pages = page_bounds(segment, len(items), 8)
+    if pages > 1:
+        from district_ui import pager
+
+        rows = pager(section, pages, lambda i: f"hub:part:{origin}:{page}:{i}:{ref}") + rows
+        notice += f"Produk · Halaman {section + 1}/{pages}\n"
+    receipt = dict(order, items=items[8 * section : 8 * section + 8])
+    text = notice + shop.format_order(receipt, include_template=False)
+    info = dict(
+        order_id=ref,
+        product_name=", ".join(i["product_name"] for i in receipt["items"]),
+        price=rupiah(order["total"]),
+        status=order["status"],
+    )
+    return await template_page(update, context, "order", build_keyboard(rows), info, text)
 
 
 async def help_page(update, context, notice=""):
@@ -190,40 +217,8 @@ async def help_page(update, context, notice=""):
 
 
 async def catalog(update, context, mode, index):
-    uid = update.effective_user.id
-    bulk = mode == "bulk"
-    context.user_data["district_cart_mode"] = mode
-    with db.connection() as conn:
-        count = conn.execute("SELECT COUNT(*) FROM district_products WHERE active=1").fetchone()[0]
-    page, pages = page_bounds(index, count, 6)
-    products = shop.list_products(limit=6, offset=page*6)
-    if bulk:
-        selected, _, total = shop._cart_totals(uid, mode)
-        text = (f"<b>🛒 BORONG VIP</b>\n\nDipilih · {len(selected)} produk\n"
-                f"Total · <b>{rupiah(total)}</b>\n\nTekan produk untuk mengubah pilihan.")
-        if not products:
-            text += "\nBelum ada produk aktif."
-    else:
-        text = None
-    buttons = []
-    for product in products:
-        pid = product["product_id"]
-        picked = bulk and str(pid) in selected
-        price = rupiah(product["price"]) if product["stock"] else "Habis"
-        name = product["name"]
-        label = ("✓ " if picked else "") + (name if len(name) <= 25 else name[:24]+"…") + " · " + price
-        route = f"hub:pick:{page}:{pid}:{int(not picked)}" if bulk else f"hub:item:{page}:{pid}"
-        buttons.append(action(label, route, "success" if picked or not bulk else "primary"))
-    layout = build_single_column_keyboard(buttons) if bulk else build_adaptive_keyboard(buttons, 16)
-    rows = list(layout.inline_keyboard)
-    rows += pagination(page, pages, lambda i: f"hub:{mode}:{i}")
-    if bulk:
-        rows += [[action("Kosongkan pilihan", f"hub:clear:{page}", "danger")],
-                 [action("Lanjut checkout", "bulk:checkout", "success")]]
-    rows += navigation(refresh=f"hub:{mode}:{page}")
-    if not bulk:
-        return await template_page(update, context, "listvip", InlineKeyboardMarkup(rows))
-    await show(update, context, "bulkvip", text, InlineKeyboardMarkup(rows))
+    import district_ui
+    return await district_ui.catalog(update, context, mode, index)
 
 
 ALIASES = {"district:menu": "home", "district:history": "orders:h:0",
@@ -268,7 +263,7 @@ async def dispatch(update, context):
     route = ALIASES.get(data, data.removeprefix("hub:"))
     if data.startswith("district:track:"):
         route = "detail:h:0:" + data.split(":", 2)[2]
-    modifying = route.startswith(("pick:", "clear:", "item:", "send:", "stop:", "verify:", "cancel:")) or route == "batch"
+    modifying = route.startswith(("s:", "pick:", "clear:", "item:", "send:", "stop:", "verify:", "cancel:")) or route == "batch"
     if modifying and invoice_message(uid, q.message.message_id):
         return await answer(q, DENIED, True)
     if route.startswith(("stop:", "send:")):
@@ -279,8 +274,15 @@ async def dispatch(update, context):
             return
     if not await answer(q):
         return
-    if not route.startswith(("report:", "send:", "stop:")):
+    if not route.startswith(("report:", "send:", "stop:", "s:listvip:search", "s:bulk:search",
+                             "s:listvip:voucher", "s:bulk:voucher")):
         support.clear(update)
+    context.user_data.pop("store_input",None)
+    if route.startswith("s:"):
+        import district_ui
+        return await district_ui.route(update,context,route[2:])
+    if route in ("home","profile") or data in ("district:listvip","district:bulk_vip"):
+        context.user_data.pop("store_from_profile",None)
     if route == "home":
         return await home(update, context)
     if route == "profile":
@@ -317,20 +319,19 @@ async def dispatch(update, context):
             return await membership(update, context, page)
         if mode == "clear":
             shop.clear_cart(uid, "bulk")
-            context.user_data.pop("district_voucher", None)
+            context.user_data.pop("voucher_bulk", None)
             mode = "bulk"
         return await catalog(update, context, mode, page)
     if m := re.fullmatch(r"pick:([0-9]{1,8}):([0-9]{1,18}):([01])", route):
         page, pid, desired = int(m[1]), m[2], m[3] == "1"
-        # PTB processes these updates serially. A replay sets the same state.
-        if (pid in shop.get_cart_items(uid, "bulk")) != desired:
-            changed, notice = shop.toggle_cart_item(uid, "bulk", int(pid))
-            if changed != desired:
-                return await show(update, context, "bulkvip", notice,
-                                  InlineKeyboardMarkup(navigation(f"hub:bulk:{page}")))
+        changed, notice = await asyncio.to_thread(shop.toggle_cart_item,uid,"bulk",int(pid),desired)
+        if changed != desired:
+            return await show(update, context, "bulkvip", notice,
+                              InlineKeyboardMarkup(navigation(f"hub:bulk:{page}")))
         return await catalog(update, context, "bulk", page)
     if m := re.fullmatch(r"item:([0-9]{1,8}):([0-9]{1,18})", route):
-        return await shop._show_product_confirmation(q, context, int(m[2]), page=int(m[1]))
+        import district_ui
+        return await district_ui.detail(update,context,"listvip",int(m[1]),int(m[2]))
     if m := re.fullmatch(r"cancel:([0-9]{1,8}):([\w-]{1,24})", route):
         shop.cancel_product_session(m[2], uid)
         return await catalog(update, context, "listvip", int(m[1]))

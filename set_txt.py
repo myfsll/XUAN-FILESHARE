@@ -23,6 +23,15 @@ PREFIX = "settxt:"
 MAX_TEXT = 4096
 
 DEFAULTS = {
+    "sample":"<b>Sample produk</b>",
+    "restock":"<b>🔔 STOK TERSEDIA KEMBALI</b>",
+    "bulkvip":"<b>🛒 BORONG VIP</b>",
+    "preview":"<b>DETAIL PRODUK</b>",
+    "cart":"<b>🛒 KERANJANG</b>",
+    "checkout":"<b>RINGKASAN PESANAN</b>",
+    "categories":"<b>KATEGORI</b>",
+    "filter":"<b>FILTER DAN URUTAN</b>",
+    "search":"<b>PENCARIAN</b>",
     "welcome": ("<b>S I N - H U B</b>\n\nHalo, {first_name}! ✨\n"
                 "{greeting} dan selamat datang di SIN-HUB.\n\n{ACCOUNT}\n\nSilakan pilih layanan di bawah ini."),
     "listvip": "🛍️ <b>LIST VIP</b>\nPilih produk yang ingin kamu pesan.",
@@ -40,6 +49,9 @@ DEFAULTS = {
     "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\n{MESSAGE}",
 }
 LABELS = {
+    "sample":"SAMPLE PRODUK", "restock":"NOTIFIKASI STOK",
+    "bulkvip":"BORONG VIP","preview":"PREVIEW","cart":"KERANJANG","checkout":"CHECKOUT",
+    "categories":"KATEGORI","filter":"FILTER","search":"PENCARIAN",
     "profile":"PROFIL", "fileshare":"FILE SHARE", "history":"RIWAYAT",
     "welcome":"WELCOME TEXT", "listvip":"LIST VIP TEXT", "help":"HELP TEXT",
     "about":"ABOUT TEXT", "order":"ORDER TEXT", "payment":"PAYMENT TEXT",
@@ -181,11 +193,14 @@ def validate_text(value):
 
 def render_text(key, user=None, bot=None, context=None):
     """Render known placeholders; unknown or contextless tags become safe fallback text."""
+    return render_html(get_text(key), user, bot, context, key)
+
+
+def render_html(raw, user=None, bot=None, context=None, key=None):
     values = _placeholder_values(user, bot, context)
     uid = getattr(user, "id", None) or (user.get("user_id") or user.get("id") if isinstance(user, dict) else None)
     name = html.escape(values["NAME"])
     values["MENTION"] = f'<a href="tg://user?id={int(uid)}">{name}</a>' if uid else name
-    raw = get_text(key)
     if key == "welcome" and raw == DEFAULTS[key]:
         from telegram_tables import build_two_column_table
         table = build_two_column_table("AKUN", "INFO", [
@@ -261,6 +276,10 @@ async def about_command(update, context):
 
 async def cancel_command(update, context):
     import sin_support
+
+    store_change = context.user_data.pop("store_change", None)
+    if context.user_data.pop("sin_pending_banner", None) or store_change:
+        return await update.effective_message.reply_text("Perubahan toko dibatalkan.")
     if sin_support.current(update):
         sin_support.clear(update)
         await update.effective_message.reply_text("Laporan dibatalkan.")
@@ -407,6 +426,12 @@ async def send_native_rich_message(bot, chat_id, payload, reply_markup=None):
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(f"https://api.telegram.org/bot{token}/sendRichMessage", json=data) as response:
             result = await response.json(content_type=None)
+            if response.status == 429:
+                from telegram.error import RetryAfter
+                raise RetryAfter(int((result.get("parameters") or {}).get("retry_after", 30)))
+            if response.status == 403:
+                from telegram.error import Forbidden
+                raise Forbidden("Bot tidak dapat mengirim artikel ke chat ini.")
             if response.status >= 400 or not result.get("ok"):
                 description = result.get("description", f"HTTP {response.status}")
                 raise RuntimeError(f"Telegram sendRichMessage gagal: {description}")
@@ -425,31 +450,90 @@ def page_text(key, user=None, bot=None, context=None):
     return render_text(key, user, bot, context)
 
 
-async def send_template_message(bot, chat_id, key, user=None, context=None, reply_markup=None, *, banner_key=None, extra=""):
+class _PageFragment(HTMLParser):
+    """Convert the bot's dynamic HTML suffix into RichText. Never parse admin blocks."""
+
+    tags = {
+        "b": "bold",
+        "i": "italic",
+        "u": "underline",
+        "code": "code",
+        "s": "strikethrough",
+        "tg-spoiler": "spoiler",
+        "a": "url",
+        "strong": "bold",
+        "em": "italic",
+    }
+
+    def __init__(self):
+        super().__init__()
+        self.nodes = []
+        self.stack = [self.nodes]
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.tags:
+            node = {"type": self.tags[tag], "text": []}
+            if tag == "a":
+                node["url"] = dict(attrs).get("href", "")
+            self.stack[-1].append(node)
+            self.stack.append(node["text"])
+
+    def handle_endtag(self, tag):
+        if tag in self.tags and len(self.stack) > 1:
+            self.stack.pop()
+
+    def handle_data(self, data):
+        self.stack[-1].append(data)
+
+
+async def send_template_message(
+    bot,
+    chat_id,
+    key,
+    user=None,
+    context=None,
+    reply_markup=None,
+    *,
+    banner_key=None,
+    extra="",
+    native=None,
+    banner_id=None,
+):
     """Send the template and its keyboard as one message, preserving native RichMessage blocks."""
     from rich_text_engine import render_rich_message
-    native = get_native_rich_message(key)
+
+    if native is None:
+        native = get_native_rich_message(key)
     if native is not None:
         payload = render_rich_message(native, _placeholder_values(user, bot, context))
         if extra and extra.strip():
             # Extra page copy must be part of this same native message, never a
             # second text message that separates the editable content from its buttons.
-            plain_extra = html.unescape(re.sub(r"<[^>]*>", "", extra)).strip()
-            if plain_extra:
-                payload.setdefault("blocks", []).append({"type": "paragraph", "text": plain_extra})
+            fragment = _PageFragment()
+            fragment.feed(extra.strip())
+            fragment.close()
+            if fragment.nodes:
+                nodes = fragment.nodes
+                payload["blocks"].append(
+                    {"type": "paragraph", "text": nodes[0] if len(nodes) == 1 else nodes}
+                )
         if banner_key or key == "welcome":
             from sin_banners import get_banner
             from telegram.error import BadRequest
-            banner = get_banner(banner_key or key)
+
+            banner = get_banner(banner_key or key, banner_id)
             if banner:
                 try:
                     await bot.send_photo(chat_id=chat_id, photo=banner)
                 except BadRequest:
                     log.warning("Banner unavailable for %s", key)
         return await send_native_rich_message(bot, chat_id, payload, reply_markup=reply_markup)
-    if key == "welcome":
+    if key == "welcome" or banner_key:
         from sin_banners import send_page
-        return await send_page(bot, chat_id, key, render_text(key, user, bot, context) + extra, reply_markup)
+
+        return await send_page(
+            bot, chat_id, banner_key or key, render_text(key, user, bot, context) + extra, reply_markup
+        )
     return await bot.send_message(
         chat_id=chat_id,
         text=render_text(key, user=user, bot=bot, context=context) + extra,

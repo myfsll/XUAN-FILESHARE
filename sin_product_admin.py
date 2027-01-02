@@ -3,6 +3,7 @@
 Uses district_products as the source of truth. Products are archived by setting
 active=0; order-item snapshots and product IDs are never deleted or rewritten.
 """
+from contextlib import nullcontext
 import html
 import json
 import logging
@@ -123,8 +124,8 @@ def _valid_session(context, token, product_id=None, action=None):
     return session
 
 
-def _audit(admin_id, action, product_id, before=None, after=None, success=True):
-    with db.connection() as conn:
+def _audit(admin_id, action, product_id, before=None, after=None, success=True, *, conn=None):
+    with (db.connection() if conn is None else nullcontext(conn)) as conn:
         conn.execute(
             """INSERT INTO district_product_audit(
                    admin_id,action,product_id,before_json,after_json,success
@@ -167,12 +168,15 @@ def _detail_text(product):
         ("Status", "ACTIVE" if product["active"] else "INACTIVE"),
         ("Banner", banner), ("Description", description or "-"),
         ("Stock", "Unlimited" if product["stock"] == -1 else product["stock"]),
+        ("Kategori", product.get("category_id") or "—"),
+        ("Urutan", product.get("position",0)),
+        ("Tampil", "Ya" if product.get("visible",1) else "Tidak"),
     ])
     return "<b>PRODUCT DETAIL</b>\n" + table
 
 
 def _detail_keyboard(product_id, token, page=0):
-    from keyboard_layout import build_adaptive_keyboard, build_single_column_keyboard
+    from keyboard_layout import build_adaptive_keyboard
     actions = [
         _button("CHANGE PRODUCT", f"fields:{product_id}:{token}", "primary"),
         _button("DELETE PRODUCT", f"delete:{product_id}:{token}", "danger"),
@@ -211,7 +215,7 @@ def _product_page(page):
 
 
 async def _show_list(message, context, page=0, edit=False):
-    from keyboard_layout import build_adaptive_keyboard, build_single_column_keyboard
+    from keyboard_layout import build_single_column_keyboard
     rows, total = _product_page(page)
     table = build_table(["ID", "PRODUCT", "PRICE", "STATUS"], [
         (row["product_id"], row["name"], f"Rp{int(row['price']):,}",
@@ -577,7 +581,6 @@ async def product_callback(update, context):
             await query.edit_message_text("Produk tidak ditemukan.")
             return
         if field == "banner":
-            import sin_banners
             context.user_data["sin_pending_banner"] = {
                 "banner_type": "product", "product_id": pid,
             }
@@ -709,6 +712,8 @@ async def product_callback(update, context):
 
 def register(application):
     init_db()
+    import district_admin
+    district_admin.register(application)
     # Keep the original /district_addproduct command and expose the shorter alias.
     application.add_handler(CommandHandler("addproduct", district.admin_addproduct))
     application.add_handler(CommandHandler("deleteproduct", deleteproduct_command))

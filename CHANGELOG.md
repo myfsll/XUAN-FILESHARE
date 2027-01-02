@@ -1,5 +1,18 @@
 # Changelog
 
+## SIN-HUB V1.3 — Digital Store Evolution · 3 Januari 2027
+
+Berangkat dari e361a43 pada SIN-HUB. Mempertahankan V1.0–V1.2 serta perbaikan artikel dan keyboard terbaru.
+
+- Katalog dinamis dengan kategori, pencarian, filter, urutan, favorit, penjualan terverifikasi, rekomendasi dan pemberitahuan stok pilihan pengguna. Delapan produk per halaman secara default.
+- Detail, sampel, keranjang, ringkasan dan persetujuan nominal KiPay. Harga dan stok diperiksa dalam transaksi yang sama dengan reservasi. Konfirmasi LIST VIP terpisah dari BORONG VIP. Keranjang tidak lagi dibersihkan karena tidak aktif selama tujuh hari.
+- Voucher lama tetap berlaku. Ada batas waktu, cakupan, plafon dan kuota per akun. Flash sale menggunakan jadwal UTC, tampilan WIB, kebijakan penggabungan dan reservasi berdasarkan order. Wallet cashback lama tetap digunakan.
+- Invoice dengan nominal yang tidak cocok ditolak. Kode unik dan biaya pelanggan yang sah memerlukan persetujuan total akhir. Pembatalan pesanan tidak menghapus pilihan toko lain. Pengiriman akses berukuran besar menyimpan kemajuan per pesan.
+- HELP STORE, pratinjau perubahan admin, konfirmasi, audit, pencarian serta laporan produk, promo dan voucher. Migrasi aditif dan backup pre-v13. Tidak ada dependensi runtime atau variabel baru.
+- Artikel native, templat HTML, offset UTF-16, banner, emoji premium dan gaya tombol tetap didukung. Beranda lima tombol. Tanpa pintasan FileShare pengguna. Alur FileShare privat, tautan lama, webhook dan pengiriman terverifikasi tetap tersedia.
+
+Lihat [panduan operasi dan perubahan V1.3](docs/SIN_HUB_V1_3.md).
+
 ## SIN-HUB V1.2 — Advanced FileShare · 2 Januari 2027
 
 Berdasarkan V1.1 pada commit 3e144c3 di SIN-HUB.

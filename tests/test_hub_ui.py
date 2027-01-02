@@ -75,7 +75,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
     def order(self, pid, uid=42, paid=False):
         ref = shop.create_order(uid, {str(pid): 1})["order_ref"]
         trx = "SBX-" + ref
-        shop.attach_payment(ref, dict(trx_id=trx, amount=12501, status="pending"))
+        shop.attach_payment(ref, dict(trx_id=trx, amount=12501, unique_code=1, status="pending"))
         if paid:
             store.update_payment_status(trx, {"status": "paid"})
             shop.mark_paid(ref)
@@ -173,6 +173,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(shop.get_order(ref)["status"], "awaiting_payment")
 
     async def test_catalog_position_and_bulk_replay(self):
+        db.set_setting("store_page_size","6")
         for i in range(8):
             self.product(f"Produk {i}")
         await self.click("district:listvip")
@@ -193,11 +194,17 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mock_bulk_checkout_banner(self):
         shop.toggle_cart_item(42, "bulk", self.product())
+        banners.save_banner("checkout", "banner", 777)
         self.msg.text, self.msg.photo, self.msg.caption = None, [NS(file_id="banner")], "VIP"
         gateway = NS(create_transaction=AsyncMock(return_value=dict(amount=12500, status="pending",
                      mode="sandbox", trx_id="SBX-BULK")), get_qr_png=AsyncMock(return_value=b"QR"))
         with patch.object(shop, "get_gateway", return_value=gateway):
             await self.click("bulk:checkout")
+            gateway.create_transaction.assert_not_awaited()
+            keys = callbacks(self.msg.edit_caption.await_args.kwargs["reply_markup"])
+            self.msg.edit_caption.assert_awaited_once()
+            self.msg.edit_caption.reset_mock()
+            await self.click(next(k for k in keys if ":pay:" in k))
         self.msg.reply_photo.assert_awaited_once()
         self.msg.edit_caption.assert_awaited_once()
         self.assertEqual(shop.list_user_orders(42)[0]["status"], "awaiting_payment")
@@ -282,7 +289,10 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
                      mode="sandbox", trx_id="SBX-LIST")), get_qr_png=AsyncMock(return_value=b"QR"))
         with patch.object(shop, "get_gateway", return_value=gateway):
             await self.click(confirm)
-            await self.click(confirm)
+            gateway.create_transaction.assert_not_awaited()
+            pay = next(k for k in self.rendered()[1] if ":pay:" in k)
+            await self.click(pay)
+            await self.click(pay)
         gateway.create_transaction.assert_awaited_once()
         self.msg.reply_photo.assert_awaited_once()
         ref = shop.list_user_orders(42)[0]["order_ref"]

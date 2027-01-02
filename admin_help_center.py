@@ -1,5 +1,6 @@
 """Admin-only categorized Help Center for SIN DISTRICT / XUAN-FILESHARE."""
 import html
+from district_admin import GUIDE
 
 from telegram import InlineKeyboardMarkup
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
@@ -11,10 +12,11 @@ PREFIX = "admin_help:"
 
 # Only commands found in the live CommandHandler registry are displayed.
 CATEGORIES = {
+    "store": ("HELP STORE", {cmd: (f"/{cmd} {syntax}",description) for cmd,(syntax,description) in GUIDE.items()}),
     "product": ("HELP PRODUCT", {
         "district_addproduct": ("/district_addproduct <HARGA> | <CHAT_ID> | <NAMA> | <DESKRIPSI>", "Menambahkan produk dan memverifikasi akses bot ke tujuan."),
         "addproduct": ("/addproduct <HARGA> | <CHAT_ID> | <NAMA> | <DESKRIPSI>", "Alias singkat untuk menambahkan produk; command lama tetap didukung."),
-        "district_products": ("/district_products", "Menampilkan produk, harga, stok, dan status aktif."),
+        "district_products": ("/district_products [HALAMAN]", "Menampilkan produk, harga, stok, dan status aktif."),
         "district_stock": ("/district_stock <PRODUCT_ID> <STOK|-1>", "Mengubah stok; -1 berarti unlimited."),
         "deleteproduct": ("/deleteproduct <PRODUCT_ID>", "Mengarsipkan produk setelah konfirmasi; order lama dipertahankan."),
         "changeproduct": ("/changeproduct <PRODUCT_ID>", "Mengubah nama, harga, deskripsi, banner, atau status produk."),
@@ -23,12 +25,12 @@ CATEGORIES = {
 
     }),
     "banner": ("HELP BANNER", {
-        "setbanner": ("/setbanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip>", "Meminta foto baru untuk banner menu."),
-        "bannerlist": ("/bannerlist", "Menampilkan banner menu dan foto produk yang tersimpan."),
-        "deletebanner": ("/deletebanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip>", "Menghapus banner menu."),
+        "setbanner": ("/setbanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip|cart|checkout|preview|categories|filter|search|restock|payment>", "Meminta foto baru untuk banner menu."),
+        "bannerlist": ("/bannerlist [HALAMAN]", "Menampilkan banner menu dan foto produk yang tersimpan."),
+        "deletebanner": ("/deletebanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip|cart|checkout|preview|categories|filter|search|restock|payment>", "Menghapus banner menu."),
         "setproductbanner": ("/setproductbanner <PRODUCT_ID>", "Mengatur foto sampel berdasarkan ID produk."),
         "deleteproductbanner": ("/deleteproductbanner <PRODUCT_ID>", "Menghapus foto sampel produk."),
-        "productbanners": ("/productbanners", "Menampilkan daftar foto sampel produk."),
+        "productbanners": ("/productbanners [HALAMAN]", "Menampilkan daftar foto sampel produk."),
     }),
     "order": ("HELP ORDER", {
         "reports": ("/reports", "Membaca laporan pelanggan terbaru dan status notifikasi admin."),

@@ -44,10 +44,27 @@ async def guard(update: Update, context):
         raise ApplicationHandlerStop
     # Abandon a customer draft before entering a different input workflow.
     message = getattr(update, "effective_message", None)
-    if ((query and not str(query.data).startswith(("hub:report:", "hub:send:", "hub:stop:")))
-            or (not query and message and (getattr(message, "text", None) or "").startswith("/") and
-                message.text.split()[0].split("@")[0] != "/cancel")):
+    if (
+        query
+        and not str(query.data).startswith(
+            (
+                "hub:report:",
+                "hub:send:",
+                "hub:stop:",
+                "hub:s:listvip:search",
+                "hub:s:bulk:search",
+                "hub:s:listvip:voucher",
+                "hub:s:bulk:voucher",
+            )
+        )
+    ) or (
+        not query
+        and message
+        and (getattr(message, "text", None) or "").startswith("/")
+        and message.text.split()[0].split("@")[0] != "/cancel"
+    ):
         import sin_support
+
         sin_support.clear(update)
     now = time.monotonic()
     start, hits = _windows.pop(user.id, (now, 0))
@@ -62,14 +79,31 @@ async def guard(update: Update, context):
         raise ApplicationHandlerStop
 
     if context.user_data.get("share_input") and message and not query and message.text:
-        if message.text.startswith("/") and message.text.split()[0].split("@")[0] in {"/cancel", "/start", "/resume"}:
+        if message.text.startswith("/") and message.text.split()[0].split("@")[0] in {
+            "/cancel",
+            "/start",
+            "/resume",
+        }:
             context.user_data.pop("share_input")
             if message.text.split()[0].split("@")[0] == "/cancel":
                 await message.reply_text("Input password dibatalkan.")
                 raise ApplicationHandlerStop
         else:
             from share_commands import password
+
             await password(update, context)
+
+    if context.user_data.get("store_input"):
+        if query or (message and (message.text or "").startswith("/")):
+            context.user_data.pop("store_input")
+            if not query and message.text.split()[0].split("@")[0] == "/cancel":
+                await message.reply_text("Input toko dibatalkan.")
+                raise ApplicationHandlerStop
+        elif message and message.text:
+            import district_ui
+
+            await district_ui.receive(update, context)
+            raise ApplicationHandlerStop
 
 
 async def on_error(update, context):

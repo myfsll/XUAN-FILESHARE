@@ -280,7 +280,6 @@ async def welcome_context(api, user_id):
 
 async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Always send a fresh main-menu message for /start; never edit an old menu."""
-    import html
     import sin_district
 
     user = update.effective_user
@@ -593,7 +592,7 @@ async def kipaystatus(update: Update, context: ContextTypes.DEFAULT_TYPE):
         import sin_district
         district_order = sin_district.get_order(local["order_ref"])
         if district_order:
-            refreshed = await sin_district.refresh_order_payment(context.application, local["order_ref"])
+            await sin_district.refresh_order_payment(context.application, local["order_ref"])
             latest = payment_store.get_payment_by_trx(trx_id)
             display_status = latest["status"]
             amount = int(latest["amount"])
@@ -653,14 +652,17 @@ async def kipaysimulate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def _payment_post_init(application):
     await start_webhook_server(application)
+    import district_alerts
+
+    application.bot_data["restock"] = asyncio.create_task(district_alerts.worker(application.bot))
     application.bot_data["cleanup"] = asyncio.create_task(sin_runtime.cleanup_loop(application.bot))
 
 
 async def _payment_post_shutdown(application):
-    task = application.bot_data.pop("cleanup", None)
-    if task:
+    tasks = [application.bot_data.pop(key) for key in ("cleanup", "restock") if key in application.bot_data]
+    for task in tasks:
         task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+    await asyncio.gather(*tasks, return_exceptions=True)
     await stop_webhook_server(application)
 
 
@@ -690,7 +692,7 @@ def main():
     if CHANNEL_ID == -10012345678:
         logger.warning("CHANNEL_ID is still the example value; configure your storage channel.")
 
-    backup = storage.backup_before_upgrade()
+    backup = storage.backup_before_upgrade(13)
     if backup:
         logger.info("Verified pre-upgrade backup %s", backup)
     storage.init_db()

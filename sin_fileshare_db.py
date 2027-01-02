@@ -29,15 +29,16 @@ def _columns(conn, table):
     return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
-def backup_before_upgrade():
+def backup_before_upgrade(version=12):
     """Single-process startup only. Never overwrite an earlier backup."""
     import tempfile
     if not os.path.isfile(DB_PATH) or not os.path.getsize(DB_PATH):
         return
     with connection() as src:
-        if src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='share_links'").fetchone():
+        marker = "district_quotes" if version==13 else "share_links"
+        if src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (marker,)).fetchone():
             return
-        fd, path = tempfile.mkstemp(prefix="pre-v12-", suffix=".sqlite3", dir=os.path.dirname(DB_PATH) or ".")
+        fd, path = tempfile.mkstemp(prefix=f"pre-v{version}-", suffix=".sqlite3", dir=os.path.dirname(DB_PATH) or ".")
         os.close(fd)
         dest = sqlite3.connect(path)
         try:

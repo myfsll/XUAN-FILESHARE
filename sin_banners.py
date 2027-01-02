@@ -1,10 +1,11 @@
 """Persistent Telegram banner management for SIN DISTRICT and XUAN-FILESHARE."""
+from contextlib import nullcontext
 import logging
 import html
 import sqlite3
 from sin_ui import timestamp
 
-from telegram import InlineKeyboardMarkup, InputMediaPhoto
+from telegram import InputMediaPhoto
 from telegram.error import TelegramError, BadRequest, TimedOut, RetryAfter
 from telegram.ext import CommandHandler
 
@@ -12,6 +13,14 @@ import sin_fileshare_db as db
 
 logger = logging.getLogger("sin-banners")
 BANNER_TYPES = {
+    "restock": "Notifikasi stok",
+    "payment": "Pembayaran",
+    "cart": "Keranjang",
+    "checkout": "Checkout",
+    "categories": "Kategori",
+    "preview": "Detail",
+    "search": "Pencarian",
+    "filter": "Filter",
     "welcome": "SIN-HUB",
     "profile": "Profil",
     "fileshare": "File Share",
@@ -49,11 +58,12 @@ def get_banner(banner_type, product_id=None):
     return row["file_id"] if row else None
 
 
-def save_banner(banner_type, file_id, admin_id, product_id=None):
+def save_banner(banner_type, file_id, admin_id, product_id=None, *, conn=None):
     if not file_id:
         raise ValueError("Telegram file_id kosong.")
-    init_db()
-    with db.connection() as conn:
+    if conn is None:
+        init_db()
+    with (db.connection() if conn is None else nullcontext(conn)) as conn:
         conn.execute(
             """INSERT INTO sin_banners(banner_type,product_id,file_id,updated_by)
                VALUES(?,?,?,?)
@@ -74,12 +84,25 @@ def delete_banner(banner_type, product_id=None):
         return cur.rowcount > 0
 
 
-def list_banners():
-    init_db()
+def list_banners(page=1, samples=False):
+    """The admin list reads one bounded page and fetches product names in the same query."""
     with db.connection() as conn:
-        return [dict(row) for row in conn.execute(
-            "SELECT banner_type,product_id,updated_by,updated_at FROM sin_banners ORDER BY banner_type,product_id"
-        ).fetchall()]
+        if samples:
+            query = """SELECT b.product_id,p.name FROM sin_banners b LEFT JOIN district_products p
+                       ON p.product_id=b.product_id WHERE b.banner_type='product' ORDER BY b.product_id"""
+        else:
+            query = """SELECT banner_type,product_id,updated_by,updated_at
+                       FROM sin_banners ORDER BY banner_type,product_id"""
+        return [dict(row) for row in conn.execute(query + " LIMIT 13 OFFSET ?", ((page - 1) * 12,))]
+
+
+def _page(context):
+    args = getattr(context, "args", None) or []
+    return (
+        int(args[0])
+        if args and args[0].isascii() and args[0].isdigit() and 0 < len(args[0]) <= 8 and int(args[0])
+        else 1
+    )
 
 
 async def _send_banner_page(bot_client, chat_id, file_id, text, reply_markup=None):
@@ -161,7 +184,7 @@ async def setbanner_command(update, context):
         return
     if len(context.args) != 1 or context.args[0].lower() not in BANNER_TYPES:
         await update.effective_message.reply_text(
-            "Format: /setbanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip>"
+            "Format: /setbanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip|checkout|filter|cart|preview|search|categories|restock|payment>"
         )
         return
     banner_type = context.args[0].lower()
@@ -176,20 +199,28 @@ async def setbanner_command(update, context):
 
 async def setproductbanner_command(update, context):
     import bot
+
     if not bot.is_admin(update):
         await update.effective_message.reply_text("⛔ Khusus admin.")
         return
-    if len(context.args) != 1 or not context.args[0].isdigit():
+    if (
+        len(context.args) != 1
+        or not context.args[0].isascii()
+        or not context.args[0].isdigit()
+        or len(context.args[0]) > 18
+    ):
         await update.effective_message.reply_text("Format: /setproductbanner <PRODUCT_ID>")
         return
     import sin_district
+
     product_id = int(context.args[0])
     product = sin_district.get_product(product_id)
     if not product:
         await update.effective_message.reply_text("PRODUCT_ID tidak ditemukan di database SIN DISTRICT.")
         return
     context.user_data["sin_pending_banner"] = {
-        "banner_type": "product", "product_id": product_id,
+        "banner_type": "product",
+        "product_id": product_id,
     }
     await update.effective_message.reply_text(
         f"Kirim satu foto sampel untuk produk #{product_id} — {product['name']}. "
@@ -202,6 +233,7 @@ async def receive_banner_photo(update, context):
     if not pending:
         return False
     import bot
+
     if not bot.is_admin(update):
         context.user_data.pop("sin_pending_banner", None)
         return False
@@ -210,114 +242,116 @@ async def receive_banner_photo(update, context):
         await message.reply_text("Format tidak valid. Kirim foto Telegram, bukan dokumen atau video.")
         return True
     photo = message.photo[-1]
-    previous_product_banner = None
     if pending["banner_type"] == "product":
-        previous_product_banner = get_banner("product", pending.get("product_id", 0))
-    try:
-        save_banner(
-            pending["banner_type"], photo.file_id, update.effective_user.id,
-            pending.get("product_id", 0),
+        import district_admin
+
+        context.user_data.pop("sin_pending_banner", None)
+        await district_admin.propose(
+            update,
+            context,
+            "storebanner",
+            dict(target="product", id=pending["product_id"], file_id=photo.file_id),
         )
-        if pending["banner_type"] == "product":
-            import sin_product_admin
-            try:
-                sin_product_admin.audit_product_banner(
-                    update.effective_user.id, pending.get("product_id", 0),
-                    had_previous=bool(previous_product_banner),
-                )
-            except Exception:
-                logger.exception("Product banner saved but audit logging failed")
-    except Exception as exc:
+        return True
+    try:
+        save_banner(pending["banner_type"], photo.file_id, update.effective_user.id)
+    except sqlite3.Error:
         logger.exception("Could not save SIN banner")
-        if pending["banner_type"] == "product":
-            try:
-                import sin_product_admin
-                sin_product_admin.audit_product_banner_failure(
-                    update.effective_user.id, pending.get("product_id", 0), exc
-                )
-            except Exception:
-                logger.exception("Could not record failed product-banner update")
         await message.reply_text("Gagal menyimpan banner. Banner sebelumnya tetap dipertahankan.")
         return True
     context.user_data.pop("sin_pending_banner", None)
-    label = (
-        f"Produk #{pending['product_id']}" if pending["banner_type"] == "product"
-        else BANNER_TYPES[pending["banner_type"]]
+    await message.reply_text(
+        f"Banner {BANNER_TYPES[pending['banner_type']]} berhasil diperbarui dan tersimpan."
     )
-    await message.reply_text(f"Banner {label} berhasil diperbarui dan tersimpan.")
     return True
 
 
 async def bannerlist_command(update, context):
     import bot
+
     if not bot.is_admin(update):
         await update.effective_message.reply_text("⛔ Khusus admin.")
         return
-    rows = list_banners()
+    page = _page(context)
+    rows = list_banners(page)
     if not rows:
         await update.effective_message.reply_text("Belum ada banner yang dikonfigurasi.")
         return
     lines = []
-    for row in rows:
+    for row in rows[:12]:
         label = (
-            f"Produk #{row['product_id']}" if row["banner_type"] == "product"
+            f"{row['banner_type']} #{row['product_id']}"
+            if row["product_id"]
             else BANNER_TYPES.get(row["banner_type"], row["banner_type"])
         )
-        lines.append(f"• {html.escape(label)} | admin <code>{row['updated_by']}</code> | {timestamp(row['updated_at'])}")
+        lines.append(
+            f"• {html.escape(label)} | admin <code>{row['updated_by']}</code> | {timestamp(row['updated_at'])}"
+        )
+    if len(rows) > 12:
+        lines.append(f"Lanjut dengan /bannerlist {page + 1}")
     await update.effective_message.reply_text("<b>DAFTAR BANNER</b>\n" + "\n".join(lines), parse_mode="HTML")
 
 
 async def deletebanner_command(update, context):
     import bot
+
     if not bot.is_admin(update):
         await update.effective_message.reply_text("⛔ Khusus admin.")
         return
     if len(context.args) != 1 or context.args[0].lower() not in BANNER_TYPES:
-        await update.effective_message.reply_text("Format: /deletebanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip>")
+        await update.effective_message.reply_text(
+            "Format: /deletebanner <welcome|profile|fileshare|history|support|district|listvip|bulkvip|checkout|filter|cart|preview|search|categories|restock|payment>"
+        )
         return
     banner_type = context.args[0].lower()
     deleted = delete_banner(banner_type)
     await update.effective_message.reply_text(
-        f"Banner {BANNER_TYPES[banner_type]} dihapus." if deleted
-        else "Banner tersebut belum dikonfigurasi."
+        f"Banner {BANNER_TYPES[banner_type]} dihapus." if deleted else "Banner tersebut belum dikonfigurasi."
     )
 
 
 async def deleteproductbanner_command(update, context):
     import bot
+
     if not bot.is_admin(update):
         await update.effective_message.reply_text("⛔ Khusus admin.")
         return
-    if len(context.args) != 1 or not context.args[0].isdigit():
+    if (
+        len(context.args) != 1
+        or not context.args[0].isascii()
+        or not context.args[0].isdigit()
+        or len(context.args[0]) > 18
+    ):
         await update.effective_message.reply_text("Format: /deleteproductbanner <PRODUCT_ID>")
         return
     product_id = int(context.args[0])
-    deleted = delete_banner("product", product_id)
-    await update.effective_message.reply_text(
-        f"Banner produk #{product_id} dihapus." if deleted
-        else "Banner produk tersebut belum dikonfigurasi."
+    import district_admin
+
+    await district_admin.propose(
+        update, context, "storebanner", dict(target="product", id=product_id, file_id=None)
     )
 
 
 async def productbanners_command(update, context):
     import bot
+
     if not bot.is_admin(update):
         await update.effective_message.reply_text("⛔ Khusus admin.")
         return
-    import sin_district
-    rows = [r for r in list_banners() if r["banner_type"] == "product"]
+    page = _page(context)
+    rows = list_banners(page, samples=True)
     if not rows:
         await update.effective_message.reply_text("Belum ada banner produk.")
         return
     lines = []
-    for row in rows:
-        product = sin_district.get_product(row["product_id"])
-        name = product["name"] if product else "Produk tidak aktif/tidak ditemukan"
+    for row in rows[:12]:
+        name = row["name"] or "Produk tidak aktif/tidak ditemukan"
         lines.append(f"• #{row['product_id']} — {html.escape(name)}")
+    if len(rows) > 12:
+        lines.append(f"Lanjut dengan /productbanners {page + 1}")
     await update.effective_message.reply_text("<b>BANNER PRODUK</b>\n" + "\n".join(lines), parse_mode="HTML")
 
 
- 
 def register(app):
     """Register banner management commands."""
     init_db()

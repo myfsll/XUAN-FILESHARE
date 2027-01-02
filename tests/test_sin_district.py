@@ -256,7 +256,7 @@ class DistrictStoreTests(unittest.TestCase):
         self.assertEqual(sin_district.get_cart_items(1002, "listvip"), {})
         self.assertEqual(sin_district.get_cart_items(1001, "bulk"), {})
 
-    def test_cart_session_expires_after_seven_days(self):
+    def test_persistent_cart_requires_explicit_removal_after_seven_days(self):
         sin_district.toggle_cart_item(3001, "bulk", self.product_id)
         with db.connection() as conn:
             conn.execute(
@@ -265,8 +265,11 @@ class DistrictStoreTests(unittest.TestCase):
                    WHERE user_id=? AND mode='bulk'""",
                 (3001,),
             )
-        self.assertEqual(sin_district.get_cart_items(3001, "bulk"), {})
-        # Selecting again after expiry starts a fresh cart session.
+        sin_district.init_db()
+        self.assertEqual(sin_district.get_cart_items(3001,"bulk"),{str(self.product_id):1})
+        self.assertFalse(sin_district.toggle_cart_item(3001,"bulk",self.product_id)[0])
+        self.assertEqual(sin_district.get_cart_items(3001,"bulk"),{})
+        # Only an explicit removal starts a fresh cart session.
         added, _ = sin_district.toggle_cart_item(3001, "bulk", self.product_id)
         self.assertTrue(added)
         self.assertEqual(
