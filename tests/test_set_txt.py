@@ -97,5 +97,25 @@ class SetTxtTests(unittest.TestCase):
             set_txt.set_text("order", original)
 
 
+    def test_set_txt_input_handler_is_not_shadowed_by_admin_panel(self):
+        class RecordingApplication:
+            def __init__(self):
+                self.handlers = []
+
+            def add_handler(self, handler, group=0):
+                self.handlers.append((handler, group))
+
+        application = RecordingApplication()
+        set_txt.register(application)
+        text_handlers = [
+            (handler, group)
+            for handler, group in application.handlers
+            if getattr(handler, "callback", None) is set_txt.text_input
+        ]
+        self.assertEqual(len(text_handlers), 1)
+        self.assertEqual(text_handlers[0][1], 4)
+
+
+
 if __name__ == "__main__":
     unittest.main()
