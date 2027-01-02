@@ -13,7 +13,7 @@ from keyboard_layout import build_keyboard
 from telegram.constants import ParseMode
 from telegram.ext import CommandHandler, MessageHandler, CallbackQueryHandler, filters
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
-from rich_text_engine import message_to_html, entities_json
+from rich_text_engine import message_to_html, entities_json, serialize_entities
 import sin_fileshare_db as db
 
 log = logging.getLogger("sin-set-txt")
@@ -272,6 +272,35 @@ async def cancel_command(update, context):
     else:
         await update.effective_message.reply_text("Tidak ada sesi SET TXT yang aktif.")
 
+def append_rich_message(pending, text, entities=()):
+    """Append a Telegram message to the current SET TXT article draft."""
+    import json
+
+    previous_text = str(pending.get("draft_source", "") or "")
+    previous_entities = pending.get("draft_source_entities", [])
+    if isinstance(previous_entities, str):
+        try:
+            previous_entities = json.loads(previous_entities)
+        except (TypeError, ValueError):
+            previous_entities = []
+
+    separator = "\n" if previous_text and text else ""
+    offset = len((previous_text + separator).encode("utf-16-le")) // 2
+    shifted = []
+    for entity in serialize_entities(entities):
+        item = dict(entity)
+        item["offset"] = int(item.get("offset", 0)) + offset
+        shifted.append(item)
+
+    combined_text = previous_text + separator + str(text or "")
+    combined_entities = list(previous_entities) + shifted
+    pending["draft_source"] = combined_text
+    pending["draft_source_entities"] = combined_entities
+    pending["draft"] = message_to_html(combined_text, combined_entities)
+    pending["draft_entities"] = entities_json(combined_entities)
+    return pending["draft"]
+
+
 async def text_input(update, context):
     pending = context.user_data.get(SESSION_KEY)
     if not pending:
@@ -286,17 +315,22 @@ async def text_input(update, context):
     message = update.effective_message
     value = message.text or message.caption or ""
     entities = message.entities or message.caption_entities or ()
+    if not value:
+        await message.reply_text("❌ Pesan harus berisi teks. Kirim teks atau /cancel.")
+        return
     try:
-        rich_html = message_to_html(value, entities)
+        rich_html = append_rich_message(pending, value, entities)
         validate_text(rich_html)
     except ValueError as exc:
         await message.reply_text(f"❌ {html.escape(str(exc))}\nSilakan kirim ulang pesan atau /cancel.")
         return
     key = pending["key"]
-    pending["draft"] = rich_html
-    pending["draft_entities"] = entities_json(entities)
     pending["created_at"] = time.time()
-    preview = f"<b>PREVIEW — {LABELS[key]}</b>\n\n{rich_html}\n\n<i>Perubahan belum disimpan.</i>"
+    preview = (
+        f"<b>PREVIEW — {LABELS[key]}</b>\n\n{rich_html}\n\n"
+        "<i>Draft tersusun dari pesan-pesan yang kamu kirim. Kirim pesan tambahan untuk melanjutkan, "
+        "SAVE untuk menerapkan, atau CANCEL untuk membuang seluruh draft.</i>"
+    )
     try:
         await message.reply_text(
             preview,
