@@ -38,7 +38,7 @@ class RichTextEngineTests(unittest.TestCase):
     def test_pre_language_and_blockquote_entities_are_rendered(self):
         entities = [
             {"type": "pre", "offset": 0, "length": 4, "language": "python"},
-            {"type": "blockquote", "offset": 5, "length": 4},
+            {"type": "blockquote", "offset": 5, "length": 5},
         ]
         rendered = entities_to_html("code\nquote", entities)
         self.assertIn('<pre><code class="language-python">code</code></pre>', rendered)
