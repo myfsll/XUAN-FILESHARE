@@ -60,8 +60,10 @@ def _entity_tag(entity, selected_text):
             safe_language = html.escape(language, quote=True)
             return f'<pre><code class="language-{safe_language}">', "</code></pre>"
         return "<pre>", "</pre>"
-    if kind in {"blockquote", "expandable_blockquote"}:
+    if kind == "blockquote":
         return "<blockquote>", "</blockquote>"
+    if kind == "expandable_blockquote":
+        return "<blockquote expandable>", "</blockquote>"
     if kind == "text_link" and entity.get("url"):
         url = html.escape(entity["url"], quote=True)
         return f'<a href="{url}">', "</a>"
@@ -183,13 +185,18 @@ def message_to_html(text, entities=()):
     if not blocks:
         return entities_to_html(text, raw)
 
-    # If an entity intersects a table, preserve the entire source article's
-    # native entities; converting only part would risk losing entity semantics.
+    # Telegram custom emoji cannot be nested inside a preformatted table.
+    # Keep its Unicode alternative in table cells, while preserving premium
+    # entities elsewhere in the article. Other table-cell entities are retained
+    # as source text rather than partially/incorrectly rewritten.
     for start, end, _ in blocks:
         start_units, end_units = _utf16_units(text[:start]), _utf16_units(text[:end])
-        if any(int(e.get("offset", 0)) < end_units and
-               int(e.get("offset", 0)) + int(e.get("length", 0)) > start_units
-               for e in raw):
+        overlapping = [
+            e for e in raw
+            if int(e.get("offset", 0)) < end_units
+            and int(e.get("offset", 0)) + int(e.get("length", 0)) > start_units
+        ]
+        if any(e.get("type") != "custom_emoji" for e in overlapping):
             return entities_to_html(text, raw)
 
     output = []
