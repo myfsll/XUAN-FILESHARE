@@ -472,4 +472,5 @@ def register(application):
     # Keep SET TXT input in its own later handler group. The admin panel's broad
     # text handler is registered first in group=2 and otherwise consumes every
     # private text update before this handler can persist the template.
-    # Native Telegram Article messages may have Message.rich_message without Message.text.\n    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, text_input), group=4)
+    # Native Telegram Article messages may have Message.rich_message without Message.text.
+    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, text_input), group=4)
