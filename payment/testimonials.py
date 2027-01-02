@@ -193,7 +193,13 @@ async def publish_testimonial(application, order_ref):
         user = db.get_user(order["user_id"]) or {}
         message = build_testimonial(order, payment, user)
         # Resolve the real Telegram bot identity before creating its deep link.
-        me = await application.bot.get_me()
+        get_me = getattr(application.bot, "get_me", None)
+        if callable(get_me):
+            me = await get_me()
+        else:
+            # Lightweight adapters and test doubles may expose username
+            # directly. PTB Bot instances use get_me() at runtime.
+            me = application.bot
         username = getattr(me, "username", None)
         keyboard = (
             InlineKeyboardMarkup([[
