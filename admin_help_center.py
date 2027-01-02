@@ -292,5 +292,5 @@ async def help_callback(update, context):
 
 
 def register(application):
-    application.add_handler(CommandHandler(["admin", "adminpanel", "help"], admin_help))
+    application.add_handler(CommandHandler(["adminhelp", "adminpanel", "help"], admin_help))
     application.add_handler(CallbackQueryHandler(help_callback, pattern=r"^admin_help:"))

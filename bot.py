@@ -8,11 +8,12 @@ from io import BytesIO
 from telegram import Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
+import sin_runtime
 import sin_batch
 import sin_media
 import codex_fileshare
 from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler,
+    Application, CallbackQueryHandler, CommandHandler, TypeHandler,
     ContextTypes, MessageHandler, filters,
 )
 
@@ -224,10 +225,9 @@ async def protection_status(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ================= /START =================
 async def _active_vip_count(bot_api, user_id):
     """Count distinct active VIP channels where this Telegram user is currently a member."""
-    import sin_district
-
-    sin_district.init_db()
     with storage.connection() as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='district_products'").fetchone():
+            return 0
         rows = conn.execute(
             "SELECT DISTINCT chat_id FROM district_products WHERE active=1"
         ).fetchall()
@@ -253,15 +253,26 @@ async def _active_vip_count(bot_api, user_id):
 
 def _cashback_balance_for_user(user_id):
     """Read the existing wallet without creating a wallet for first-time users."""
-    import cashback
-
-    cashback.init_db()
     with storage.connection() as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cashback_wallets'").fetchone():
+            return 0
         row = conn.execute(
             "SELECT balance FROM cashback_wallets WHERE user_id=?",
             (int(user_id),),
         ).fetchone()
     return int(row["balance"]) if row else 0
+
+
+async def welcome_context(api, user_id):
+    if user_id is None:
+        return {}
+    count = await _active_vip_count(api, user_id)
+    try:
+        balance = _cashback_balance_for_user(user_id)
+    except sqlite3.Error:
+        logger.exception("Could not read cashback balance user_id=%s", user_id)
+        balance = 0
+    return {"vip_count": str(count), "cashback_balance": format(balance, ",").replace(",", ".")}
 
 
 async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -273,12 +284,7 @@ async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     user_id = user.id if user else None
     import set_txt
-    vip_count = await _active_vip_count(context.bot, user_id) if user_id is not None else 0
-    try:
-        cashback_balance = _cashback_balance_for_user(user_id) if user_id is not None else 0
-    except Exception:
-        logger.exception("Could not read cashback balance for /start user_id=%s", user_id)
-        cashback_balance = 0
+    profile = await welcome_context(context.bot, user_id)
     keyboard = sin_district._main_keyboard()
 
     logger.info("MAIN_MENU_SEND_ATTEMPT mode=new_message user_id=%s chat_id=%s", user_id, chat_id)
@@ -288,10 +294,7 @@ async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
             chat_id=chat_id,
             key="welcome",
             user=user,
-            context={
-                "vip_count": str(vip_count),
-                "cashback_balance": format(cashback_balance, ",").replace(",", "."),
-            },
+            context=profile,
             reply_markup=keyboard,
         )
     except Exception as exc:
@@ -301,7 +304,7 @@ async def send_start_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         raise
 
-    message_id = getattr(sent, "message_id", None)
+    message_id = sent.get("message_id") if isinstance(sent, dict) else getattr(sent, "message_id", None)
     if not message_id:
         logger.error(
             "MAIN_MENU_SEND_FAILED mode=new_message user_id=%s chat_id=%s exception=MissingMessage message=Telegram returned no message_id",
@@ -337,6 +340,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("🛠 Bot sedang maintenance. Silakan coba lagi nanti.")
         return
 
+    # Only the most recent /start can be resumed after subscription.
+    for key in ("pending_batch_token", "pending_file_code", "pending_codex_message_ids"):
+        context.user_data.pop(key, None)
+
     # Testimonial order deep link: open the existing main menu, not a file-share flow.
     if context.args and context.args[0] == "order":
         if not await subscription_gate(update, context):
@@ -348,8 +355,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         token = context.args[0]
         if token.startswith("b_"):
             context.user_data["pending_batch_token"] = token
-            context.user_data.pop("pending_codex_message_ids", None)
-            context.user_data.pop("pending_file_code", None)
         else:
             try:
                 message_ids = codex_fileshare.parse_message_link(token, CHANNEL_ID)
@@ -360,10 +365,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
             if message_ids:
                 context.user_data["pending_codex_message_ids"] = message_ids
-                context.user_data.pop("pending_file_code", None)
             else:
                 context.user_data["pending_file_code"] = token
-                context.user_data.pop("pending_codex_message_ids", None)
     if not await subscription_gate(update, context):
         return
 
@@ -382,7 +385,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try:
                     sent = await sin_batch.deliver_file(context.bot, update.effective_chat.id, item)
                     storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
-                    asyncio.create_task(auto_delete(context, update.effective_chat.id, sent.message_id))
+                    sin_runtime.schedule(update.effective_chat.id, sent.message_id, DELETE_AFTER)
                     delivered += 1
                 except Exception:
                     storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
@@ -405,7 +408,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         message_id=message_id,
                         protect_content=storage.get_setting("protect_content", "OFF") == "ON",
                     )
-                    asyncio.create_task(auto_delete(context, update.effective_chat.id, copied.message_id))
+                    sin_runtime.schedule(update.effective_chat.id, copied.message_id, DELETE_AFTER)
                     delivered += 1
                 except TelegramError:
                     failed += 1
@@ -431,6 +434,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 caption=data["caption"],
                 protect_content=storage.get_setting("protect_content", "OFF") == "ON",
             )
+            sin_runtime.schedule(chat_id, sent.message_id, DELETE_AFTER)
             await context.bot.send_message(
                 chat_id,
                 "⚠️ <b>SECURITY NOTICE</b>\n\n"
@@ -439,7 +443,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "Please download or save it immediately.",
                 parse_mode=ParseMode.HTML,
             )
-            asyncio.create_task(auto_delete(context, chat_id, sent.message_id))
         except TelegramError:
             logger.exception("Failed to deliver shared file %s", code)
             await update.message.reply_text(
@@ -522,11 +525,11 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if file_type == "photo" and await sin_banners.receive_banner_photo(update, context):
             return
 
-    if not await subscription_gate(update, context):
-        return
-
     if context.user_data.get("sin_batch_upload") is not None:
         await sin_batch.capture(update, context, context.bot, subscription_gate, CHANNEL_ID)
+        return
+
+    if not await subscription_gate(update, context):
         return
 
     status = await msg.reply_text("⏳ Uploading & securing your file...")
@@ -592,7 +595,7 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
                     message_id=message_id,
                     protect_content=storage.get_setting("protect_content", "OFF") == "ON",
                 )
-                asyncio.create_task(auto_delete(context, query.message.chat_id, copied.message_id))
+                sin_runtime.schedule(query.message.chat_id, copied.message_id, DELETE_AFTER)
                 delivered += 1
             except TelegramError:
                 failed += 1
@@ -616,7 +619,7 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
             try:
                 sent = await sin_batch.deliver_file(context.bot, query.message.chat_id, item)
                 storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=True)
-                asyncio.create_task(auto_delete(context, query.message.chat_id, sent.message_id))
+                sin_runtime.schedule(query.message.chat_id, sent.message_id, DELETE_AFTER)
                 ok += 1
             except Exception:
                 storage.record_delivery(update.effective_user.id, file_code=item["code"], batch_id=batch["batch_id"], success=False)
@@ -639,11 +642,11 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
                 caption=data["caption"],
                 protect_content=storage.get_setting("protect_content", "OFF") == "ON",
             )
+            sin_runtime.schedule(query.message.chat_id, sent.message_id, DELETE_AFTER)
             await context.bot.send_message(
                 query.message.chat_id,
                 "✅ Subscription verified. File berhasil dikirim.",
             )
-            asyncio.create_task(auto_delete(context, query.message.chat_id, sent.message_id))
             await query.edit_message_text("✅ Subscription verified. File berhasil dikirim.")
         except TelegramError:
             logger.exception("File delivery after subscription verification failed")
@@ -673,9 +676,7 @@ async def check_subscription_callback(update: Update, context: ContextTypes.DEFA
     else:
         # Remove only the temporary verification-success notice after 10 seconds.
         # The main menu is sent as a separate message and is never scheduled here.
-        asyncio.create_task(
-            auto_delete(context, query.message.chat_id, query.message.message_id, 10)
-        )
+        sin_runtime.schedule(query.message.chat_id, query.message.message_id, 10)
 
     await send_start_menu(update, context)
 
@@ -752,7 +753,7 @@ async def kipaystatus(update: Update, context: ContextTypes.DEFAULT_TYPE):
             response = await get_gateway().get_transaction(trx_id)
             latest_response = response.get("transaction") if isinstance(response, dict) else None
             latest_response = latest_response if isinstance(latest_response, dict) else response
-            if int(latest_response.get("amount") or 0) != int(local["amount"]):
+            if not payment_store.matches_invoice(local, latest_response):
                 await update.effective_message.reply_text("⚠️ Nominal transaksi tidak cocok. Status lokal tidak diubah.")
                 return
             payment_store.update_payment_status(trx_id, latest_response)
@@ -787,7 +788,9 @@ async def kipaysimulate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         client = get_gateway()
         await client.simulate_transaction(trx_id)
         latest = await client.get_transaction(trx_id)
-        if int(latest.get("amount") or 0) != int(local["amount"]):
+        if isinstance(latest, dict):
+            latest = latest.get("transaction", latest)
+        if not payment_store.matches_invoice(local, latest):
             await update.effective_message.reply_text("⚠️ Nominal tidak cocok. Status lokal tidak diubah.")
             return
         payment_store.update_payment_status(trx_id, latest)
@@ -802,41 +805,38 @@ async def kipaysimulate(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def _payment_post_init(application):
     await start_webhook_server(application)
+    application.bot_data["cleanup"] = asyncio.create_task(sin_runtime.cleanup_loop(application.bot))
 
 
 async def _payment_post_shutdown(application):
+    task = application.bot_data.pop("cleanup", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     await stop_webhook_server(application)
 
 
 async def createbatch(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        await update.effective_message.reply_text("⛔ Upload batch khusus admin.")
+        return
     await sin_batch.begin(update, context, subscription_gate)
 
 
 async def batch_upload_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update):
+        await update.callback_query.answer("Khusus admin.", show_alert=True)
+        return
     await sin_batch.action(update, context, context.bot, BOT_USERNAME)
 
 
-async def auto_delete(context: ContextTypes.DEFAULT_TYPE, chat_id: int, message_id: int, delay_seconds: int = DELETE_AFTER):
-    await asyncio.sleep(delay_seconds)
-    try:
-        # Shared-file cleanup must never target a menu pointer, even if a caller
-        # accidentally passes a stale/wrong message_id.
-        import sin_district
-        if sin_district.is_menu_message(chat_id, message_id):
-            logger.error(
-                "MAIN_MENU_DELETE_DETECTED source=auto_delete chat_id=%s message_id=%s action=blocked",
-                chat_id, message_id,
-            )
-            return
-        await context.bot.delete_message(chat_id=chat_id, message_id=message_id)
-    except TelegramError:
-        logger.exception(
-            "Auto-delete Telegram API failure chat_id=%s message_id=%s exception=TelegramError",
-            chat_id, message_id,
-        )
+async def auto_delete(context, chat_id, message_id, delay_seconds=DELETE_AFTER):
+    """Compatibility entry point for callers using the original helper."""
+    sin_runtime.schedule(chat_id, message_id, delay_seconds)
 
 
 def main():
+    sin_runtime.configure_logging()
     if not BOT_TOKEN or BOT_TOKEN == "YOUR_BOT_TOKEN":
         raise RuntimeError("Set BOT_TOKEN in the hosting environment.")
     if CHANNEL_ID == -10012345678:
@@ -844,6 +844,12 @@ def main():
 
     storage.init_db()
     payment_store.init_payment_db()
+    # A stopped sender cannot safely replay an ambiguous Telegram send.
+    with storage.connection() as conn:
+        conn.execute("""UPDATE broadcast_runs SET status='partial',finished_at=CURRENT_TIMESTAMP,
+            success=(SELECT COUNT(*) FROM broadcast_recipients WHERE run_id=broadcast_runs.id AND status='sent'),
+            failed=(SELECT COUNT(*) FROM broadcast_recipients WHERE run_id=broadcast_runs.id AND status='failed')
+            WHERE status='sending'""")
     app = (
         Application.builder()
         .token(BOT_TOKEN)
@@ -853,6 +859,8 @@ def main():
         .build()
     )
 
+    app.add_handler(TypeHandler(Update, sin_runtime.guard), group=-1)
+    app.add_error_handler(sin_runtime.on_error)
     app.add_handler(CommandHandler("addchannel", add_channel))
     app.add_handler(CommandHandler("delchannel", del_channel))
     app.add_handler(CommandHandler("channels", list_channels))
@@ -886,8 +894,8 @@ def main():
         check_subscription_callback, pattern="^sin_check_subscription$"
     ))
     app.add_handler(MessageHandler(
-        filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.Document.ALL
-        | filters.ANIMATION | filters.VOICE | filters.VIDEO_NOTE | filters.Sticker.ALL,
+        filters.ChatType.PRIVATE & (filters.PHOTO | filters.VIDEO | filters.AUDIO | filters.Document.ALL
+        | filters.ANIMATION | filters.VOICE | filters.VIDEO_NOTE | filters.Sticker.ALL),
         handle_upload,
     ))
 

@@ -70,6 +70,12 @@ def init_db():
         # Remove only the retired custom-welcome value. Preserve every other
         # setting and all user, product, order, payment, and File Share records.
         conn.execute("DELETE FROM settings WHERE key='welcome_message'")
+        conn.execute("""CREATE TABLE IF NOT EXISTS pending_deletions (
+            chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL, due INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,message_id)
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_pending_due ON pending_deletions(due)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_batch_file ON batch_items(file_code)")
         conn.execute("""CREATE TABLE IF NOT EXISTS delivery_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, file_code TEXT,
             batch_id TEXT, success INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

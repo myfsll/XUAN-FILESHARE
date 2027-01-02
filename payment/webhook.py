@@ -51,12 +51,12 @@ def verify_signature(raw_body, headers, secret, now=None, tolerance_seconds=300)
         current = now or datetime.now(timezone.utc)
         if abs((current - sent_at).total_seconds()) > tolerance_seconds:
             return False
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
     message = timestamp.encode() + b"." + delivery_id.encode() + b"." + raw_body
     digest = hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
     expected = "sha256=" + digest
-    return hmac.compare_digest(expected, signature)
+    return signature.isascii() and hmac.compare_digest(expected, signature)
 
 
 def _status_payload(response):
@@ -98,7 +98,7 @@ async def webhook_handler(request):
         raise web.HTTPBadRequest(text="missing transaction payload")
     trx_id = transaction.get("trx_id")
     delivery_id = request.headers.get("X-Webhook-Delivery")
-    if not trx_id or not delivery_id:
+    if not isinstance(trx_id, str) or not trx_id or not delivery_id:
         raise web.HTTPBadRequest(text="missing transaction or delivery id")
     local_order = store.get_payment_by_trx(trx_id)
     if not local_order:
@@ -112,15 +112,8 @@ async def webhook_handler(request):
     except KipayError:
         logger.exception("Could not verify KiPay transaction %s", trx_id)
         raise web.HTTPServiceUnavailable(text="gateway status verification failed")
-    if not isinstance(latest, dict) or str(latest.get("trx_id") or "") != str(trx_id):
-        raise web.HTTPConflict(text="gateway transaction reference mismatch")
-    if int(latest.get("amount") or 0) != int(local_order["amount"]):
-        logger.error("Amount mismatch for KiPay transaction %s", trx_id)
-        raise web.HTTPConflict(text="transaction amount mismatch")
-    expected_note = str(local_order["order_ref"])
-    if str(latest.get("note") or "") != expected_note:
-        logger.error("Order reference mismatch for KiPay transaction %s", trx_id)
-        raise web.HTTPConflict(text="transaction order reference mismatch")
+    if not store.matches_invoice(local_order, latest):
+        raise web.HTTPConflict(text="gateway invoice mismatch")
 
     verified_status = str(latest.get("status") or "").lower()
     logger.info("[KIPAY] PAYMENT_VERIFIED order_id=%s status=%s", local_order["order_ref"], verified_status)
@@ -131,6 +124,8 @@ async def webhook_handler(request):
 
     latest["event"] = event
     changed = store.update_payment_status(trx_id, latest, delivery_id=delivery_id)
+    if not changed and store.get_payment_by_trx(trx_id)["status"] != verified_status:
+        return web.json_response({"ok": True, "updated": False})
     if verified_status == "paid":
         logger.info("[KIPAY] PAYMENT_STATUS_SAVED=PAID order_id=%s", local_order["order_ref"])
         logger.info("[PAYMENT] Payment successfully confirmed trx_id=%s order_ref=%s changed=%s",
@@ -140,7 +135,7 @@ async def webhook_handler(request):
             import sin_district
             district_order = sin_district.get_order(local_order["order_ref"])
             if district_order and verified_status == "paid":
-                if district_order["status"] in {"cancelled", "expired"}:
+                if district_order["status"] in {"cancelled", "expired", "payment_failed"}:
                     if changed:
                         await sin_district._notify_admins(
                             _application,
@@ -149,7 +144,8 @@ async def webhook_handler(request):
                 else:
                     # Payment is gateway-verified, with matching trx_id, amount and
                     # order note, before local PAID transition or product fulfilment.
-                    sin_district.mark_paid(local_order["order_ref"])
+                    if not sin_district.mark_paid(local_order["order_ref"]):
+                        return web.json_response({"ok": True, "updated": bool(changed)})
                     try:
                         import cashback
                         await cashback.notify_order(_application, local_order["order_ref"])
@@ -164,12 +160,13 @@ async def webhook_handler(request):
                             "SIN DISTRICT testimonial publication failed for %s",
                             local_order["order_ref"],
                         )
-                    if district_order["status"] != "completed":
+                    if district_order["status"] in {"awaiting_payment", "cancellation_requested", "paid", "preparing"}:
                         await sin_district.deliver_paid_order(_application, local_order["order_ref"])
-            elif district_order and verified_status == "expired" and changed:
+            elif district_order and verified_status == "expired":
                 sin_district.mark_expired(local_order["order_ref"])
         except Exception:
             logger.exception("SIN DISTRICT payment status handling failed for %s", local_order["order_ref"])
+            raise web.HTTPServiceUnavailable(text="local reconciliation failed")
     return web.json_response({"ok": True, "updated": bool(changed)})
 
 
@@ -194,7 +191,7 @@ async def start_webhook_server(application):
     _runner = web.AppRunner(app, access_log=None)
     await _runner.setup()
     host = os.getenv("KIPAY_WEBHOOK_HOST", "0.0.0.0")
-    port = int(os.getenv("KIPAY_WEBHOOK_PORT", "8080"))
+    port = int(os.getenv("KIPAY_WEBHOOK_PORT") or os.getenv("SERVER_PORT") or "8080")
     site = web.TCPSite(_runner, host, port)
     await site.start()
     logger.info("KiPay webhook listening on %s:%s/kipay/webhook", host, port)

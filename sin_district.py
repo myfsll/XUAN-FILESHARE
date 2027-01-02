@@ -9,34 +9,27 @@ import logging
 import os
 import secrets
 import time
+from weakref import WeakValueDictionary
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 
 from telegram import InlineKeyboardMarkup
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
 from telegram.constants import ParseMode
-from telegram.error import BadRequest, TelegramError
+from telegram.error import BadRequest, TelegramError, NetworkError
 from telegram.ext import CommandHandler, CallbackQueryHandler
 
 import sin_fileshare_db as db
+import sin_runtime
 from payment import store as payment_store
 from payment.factory import get_gateway
 from payment.kipay import KipayError
 
 logger = logging.getLogger("sin-district")
-_MENU_LOCKS = {}
+_MENU_LOCKS = WeakValueDictionary()
 CART_KEY = "district_cart"
 INVITE_TTL = max(300, int(os.getenv("DISTRICT_INVITE_TTL", "86400")))
 PAYMENT_TTL_MINUTES = max(5, int(os.getenv("DISTRICT_PAYMENT_TTL_MINUTES", "15")))
-
-async def _delete_invoice_notice_later(bot, chat_id, message_id, delay=10):
-    """Delete only the short-lived invoice notification, never the QRIS message."""
-    await asyncio.sleep(delay)
-    try:
-        await bot.delete_message(chat_id=chat_id, message_id=message_id)
-    except TelegramError:
-        logger.info("Invoice notice already gone or could not be deleted chat_id=%s message_id=%s",
-                    chat_id, message_id, exc_info=True)
 
 
 def _validate_kipay_amount(amount):
@@ -122,6 +115,15 @@ def _qris_status_caption(order):
     )
 
 
+def _ensure_menu_table(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS district_menu_messages (
+            user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL, is_photo INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(user_id, chat_id)
+        )""")
+
+
 def init_db():
     with db.connection() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS district_products (
@@ -134,12 +136,7 @@ def init_db():
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS district_menu_messages (
-            user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL,
-            message_id INTEGER NOT NULL, is_photo INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY(user_id, chat_id)
-        )""")
+        _ensure_menu_table(conn)
         conn.execute("""CREATE TABLE IF NOT EXISTS district_orders (
             order_ref TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
             subtotal INTEGER NOT NULL, discount INTEGER NOT NULL DEFAULT 0,
@@ -151,6 +148,8 @@ def init_db():
             stock_released INTEGER NOT NULL DEFAULT 0,
             cashback_used INTEGER NOT NULL DEFAULT 0
         )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_district_user_orders ON district_orders(user_id,created_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_menu_lookup ON district_menu_messages(chat_id,message_id)")
         order_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_orders)")}
         for name, declaration in {
             "stock_released": "INTEGER NOT NULL DEFAULT 0",
@@ -202,6 +201,8 @@ def init_db():
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_district_items_ref ON district_order_items(order_ref)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_district_events_ref ON district_order_events(order_ref,id)")
         confirm_columns = {r["name"] for r in conn.execute("PRAGMA table_info(district_product_confirmations)")}
         if "checkout_choice" not in confirm_columns:
             conn.execute("ALTER TABLE district_product_confirmations ADD COLUMN checkout_choice TEXT")
@@ -213,8 +214,8 @@ def init_db():
 
 def get_menu_message(user_id, chat_id):
     """Return the last known main-menu message scoped to user and chat."""
-    init_db()
     with db.connection() as conn:
+        _ensure_menu_table(conn)
         row = conn.execute(
             "SELECT message_id,is_photo FROM district_menu_messages WHERE user_id=? AND chat_id=?",
             (int(user_id), int(chat_id)),
@@ -226,8 +227,8 @@ def is_menu_message(chat_id, message_id):
     """Return whether a message ID is currently reserved as a main menu in this chat."""
     if not chat_id or not message_id:
         return False
-    init_db()
     with db.connection() as conn:
+        _ensure_menu_table(conn)
         row = conn.execute(
             "SELECT 1 FROM district_menu_messages WHERE chat_id=? AND message_id=? LIMIT 1",
             (int(chat_id), int(message_id)),
@@ -239,8 +240,8 @@ def save_menu_message(user_id, chat_id, message_id, is_photo=False):
     """Persist a menu pointer only after Telegram confirms the message."""
     if user_id is None or chat_id is None or not message_id:
         return False
-    init_db()
     with db.connection() as conn:
+        _ensure_menu_table(conn)
         conn.execute(
             """INSERT INTO district_menu_messages(user_id,chat_id,message_id,is_photo)
                VALUES(?,?,?,?)
@@ -427,13 +428,17 @@ def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expecte
     if not cart:
         raise ValueError("Keranjang masih kosong.")
     with db.connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         if idempotency_key:
             existing = conn.execute(
-                "SELECT order_ref,subtotal,discount,total FROM district_orders WHERE idempotency_key=?",
+                "SELECT user_id,order_ref,subtotal,discount,total FROM district_orders WHERE idempotency_key=?",
                 (str(idempotency_key),),
             ).fetchone()
             if existing:
+                if existing["user_id"] != int(user_id):
+                    raise ValueError("Sesi checkout tidak sesuai.")
                 result = dict(existing)
+                result.pop("user_id")
                 result["reused"] = True
                 return result
         items = []
@@ -523,20 +528,19 @@ def create_order(user_id, cart, voucher_code=None, idempotency_key=None, expecte
 
 def attach_payment(order_ref, response):
     trx_id = str(response["trx_id"])
-    order = _order(order_ref)
-    if not order:
-        raise ValueError("Pesanan tidak ditemukan.")
-    if order["status"] not in {"creating_payment", "cancellation_requested"}:
-        raise ValueError("Status pesanan tidak mengizinkan pemasangan invoice.")
-    payment_store.create_payment_order(
-        order_ref, int(order["user_id"]), int(order["total"]), response
-    )
     with db.connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         current = conn.execute(
-            "SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)
+            "SELECT status,user_id,total FROM district_orders WHERE order_ref=?", (str(order_ref),)
         ).fetchone()
         if not current or current["status"] not in {"creating_payment", "cancellation_requested"}:
             raise ValueError("Status pesanan berubah saat invoice dibuat.")
+        if (not trx_id.strip() or response.get("status", "pending") != "pending"
+                or int(response["amount"]) < current["total"]):
+            raise ValueError("Invoice tidak valid.")
+        payment_store.create_payment_order(
+            order_ref, current["user_id"], current["total"], response, conn=conn
+        )
         next_status = "cancellation_requested" if current["status"] == "cancellation_requested" else "awaiting_payment"
         conn.execute(
             """UPDATE district_orders SET payment_trx_id=?,status=?,updated_at=CURRENT_TIMESTAMP
@@ -653,6 +657,7 @@ def mark_payment_failed(order_ref, note=""):
     import cashback
     cashback.init_db()
     with db.connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
         if not row or row["status"] not in {"creating_payment", "awaiting_payment", "cancellation_requested"}:
             return False
@@ -667,6 +672,7 @@ def mark_expired(order_ref):
     import cashback
     cashback.init_db()
     with db.connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT status FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
         if not row or row["status"] not in {"awaiting_payment", "cancellation_requested"}:
             return False
@@ -684,8 +690,9 @@ def mark_paid(order_ref):
     cashback.init_db()
     process_cashback = False
     with db.connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM district_orders WHERE order_ref=?", (str(order_ref),)).fetchone()
-        if not row or row["status"] in {"cancelled", "expired"}:
+        if not row or row["status"] in {"cancelled", "expired", "payment_failed"}:
             return False
         if row["status"] in {"paid", "preparing", "delivering", "delivery_failed", "completed"}:
             process_cashback = True
@@ -735,27 +742,26 @@ async def refresh_order_payment(application, order_ref):
         latest = response
     if not isinstance(latest, dict):
         raise KipayError("Respons status KiPay tidak valid.")
-    if str(latest.get("trx_id") or "") != str(payment["trx_id"]):
-        raise KipayError("ID transaksi dari KiPay tidak cocok; status pesanan tidak diubah.")
-    if int(latest.get("amount") or 0) != int(payment["amount"]):
-        raise KipayError("Nominal transaksi tidak cocok; status pesanan tidak diubah.")
-    if str(latest.get("note") or "") != str(order_ref):
-        raise KipayError("Referensi order dari KiPay tidak cocok; status pesanan tidak diubah.")
+    if not payment_store.matches_invoice(payment, latest):
+        raise KipayError("ID, nominal atau referensi order KiPay tidak cocok.")
     status = str(latest.get("status") or "").lower()
     if status not in {"pending", "paid", "expired", "failed", "cancelled", "unpaid"}:
         raise KipayError("Status transaksi dari KiPay tidak dikenali.")
     changed = payment_store.update_payment_status(payment["trx_id"], latest)
+    if status != "paid" and payment_store.get_payment_by_ref(order_ref)["status"] == "paid":
+        return get_order(order_ref)
     if status == "paid":
         logger.info("[PAYMENT] Payment successfully confirmed order_ref=%s trx_id=%s changed=%s",
                     order_ref, payment["trx_id"], changed)
-        if order["status"] in {"cancelled", "expired"}:
+        if order["status"] in {"cancelled", "expired", "payment_failed"}:
             if changed:
                 await _notify_admins(
                     application,
                     f"⚠️ Pembayaran terlambat untuk order {order_ref} yang berstatus {order['status']}. Perlu pemeriksaan manual."
                 )
         else:
-            mark_paid(order_ref)
+            if not mark_paid(order_ref):
+                return get_order(order_ref)
             try:
                 import cashback
                 await cashback.notify_order(application, order_ref)
@@ -768,7 +774,7 @@ async def refresh_order_payment(application, order_ref):
                 await testimonials.publish_testimonial(application, order_ref)
             except Exception:
                 logger.exception("Testimonial publication failed after payment refresh for %s", order_ref)
-            if order["status"] != "completed":
+            if order["status"] not in {"completed", "delivery_failed"}:
                 await deliver_paid_order(application, order_ref)
     elif status == "expired":
         mark_expired(order_ref)
@@ -900,8 +906,13 @@ def _catalog_products():
 
 def _cart_totals(user_id, mode):
     cart = get_cart_items(user_id, mode)
-    products = [get_product(pid) for pid in cart]
-    products = [p for p in products if p and p["active"]]
+    with db.connection() as conn:
+        products = [dict(row) for row in conn.execute(
+            """SELECT p.* FROM district_cart_items c
+               JOIN district_products p ON p.product_id=c.product_id
+               WHERE c.user_id=? AND c.mode=? AND p.active=1 AND (p.stock=-1 OR p.stock>0)
+               ORDER BY c.created_at,c.product_id""", (int(user_id), mode)
+        ) if str(row["product_id"]) in cart]
     total = sum(int(p["price"]) for p in products)
     return cart, products, total
 
@@ -1024,7 +1035,9 @@ async def _edit_message(query, text, reply_markup=None, parse_mode=ParseMode.HTM
 async def _show_shop_menu_locked(update, context, edit=False):
     """Render the main menu and recover safely from stale Telegram message IDs."""
     import set_txt
-    text = set_txt.render_text("welcome", user=update.effective_user, bot=context.bot)
+    from bot import welcome_context
+    profile = await welcome_context(context.bot, getattr(update.effective_user, "id", None))
+    text = set_txt.render_text("welcome", user=update.effective_user, bot=context.bot, context=profile)
     import sin_banners
     markup = _main_keyboard()
     chat_id = update.effective_chat.id
@@ -1361,9 +1374,7 @@ async def _checkout_listvip(query, context, product_id, session_token, use_cashb
         })
         instruction = await _edit_message(query, payment_text, parse_mode=ParseMode.HTML)
         set_order_messages(order["order_ref"], query.message.chat_id, payment_message_id=instruction.message_id)
-        asyncio.create_task(
-            _delete_invoice_notice_later(context.bot, query.message.chat_id, instruction.message_id, 10)
-        )
+        sin_runtime.schedule(query.message.chat_id, instruction.message_id, 10)
         if _order(order["order_ref"])["status"] != "awaiting_payment":
             try:
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
@@ -1375,8 +1386,9 @@ async def _checkout_listvip(query, context, product_id, session_token, use_cashb
                 reply_markup=_main_keyboard(),
             )
     except (ValueError, KipayError, TelegramError) as exc:
-        if order and invoice is None:
+        if order and not payment_store.get_payment_by_ref(order["order_ref"]):
             mark_payment_failed(order["order_ref"], str(exc))
+            invoice = None
         logger.exception("Direct LIST VIP payment failed")
         if order and invoice is not None:
             await _notify_admins(context.application, f"QRIS gagal ditampilkan untuk {order['order_ref']} ({invoice.get('trx_id', '-')}); periksa status KiPay.")
@@ -1410,7 +1422,11 @@ async def _checkout(query, context, mode="bulk"):
     voucher = context.user_data.get("district_voucher")
     try:
         # create_order re-reads current prices, active state and stock in one DB transaction.
-        order = create_order(user_id, cart, voucher)
+        key = f"bulk:{user_id}:{query.id}"
+        order = create_order(user_id, cart, voucher, idempotency_key=key)
+        if order["reused"]:
+            await _edit_message(query, "Checkout ini sudah diproses. Periksa riwayat order.", _main_keyboard())
+            return
         logger.info("[ORDER] Order created: %s user_id=%s", order["order_ref"], user_id)
         gateway = get_gateway()
         payment_mode = os.getenv("KIPAY_MODE", "").strip().lower()
@@ -1468,9 +1484,7 @@ async def _checkout(query, context, mode="bulk"):
         )
         set_order_messages(order["order_ref"], query.message.chat_id,
                            payment_message_id=instruction.message_id)
-        asyncio.create_task(
-            _delete_invoice_notice_later(context.bot, query.message.chat_id, instruction.message_id, 10)
-        )
+        sin_runtime.schedule(query.message.chat_id, instruction.message_id, 10)
         if _order(order["order_ref"])["status"] != "awaiting_payment":
             try:
                 await context.bot.delete_message(query.message.chat_id, qris_message.message_id)
@@ -1482,8 +1496,9 @@ async def _checkout(query, context, mode="bulk"):
                 reply_markup=_main_keyboard(),
             )
     except (ValueError, KipayError, TelegramError) as exc:
-        if order and invoice is None:
+        if order and not payment_store.get_payment_by_ref(order["order_ref"]):
             mark_payment_failed(order["order_ref"], str(exc))
+            invoice = None
         logger.exception("District checkout failed")
         if order and invoice is not None:
             await _notify_admins(
@@ -1617,31 +1632,23 @@ async def callback(update, context):
             if payment:
                 try:
                     response = await get_gateway().get_transaction(payment["trx_id"])
-                    latest = response.get("transaction") if isinstance(response, dict) else response
-                    if not isinstance(latest, dict):
-                        raise KipayError("Data transaksi KiPay tidak valid.")
-                    if str(latest.get("trx_id") or "") != str(payment["trx_id"]):
-                        raise KipayError("ID transaksi KiPay tidak cocok.")
-                    if int(latest.get("amount") or 0) != int(payment["amount"]):
-                        raise KipayError("Nominal transaksi KiPay tidak cocok.")
-                    if str(latest.get("note") or "") != str(order_ref):
-                        raise KipayError("Referensi order KiPay tidak cocok.")
+                    latest = response.get("transaction", response) if isinstance(response, dict) else None
+                    if not payment_store.matches_invoice(payment, latest):
+                        raise KipayError("Data transaksi KiPay tidak cocok.")
                     gateway_status = str(latest.get("status") or "").lower()
                     if gateway_status not in {"pending", "paid", "expired"}:
                         raise KipayError("Status transaksi KiPay tidak dikenali.")
                     payment_store.update_payment_status(payment["trx_id"], latest)
+                    gateway_status = payment_store.get_payment_by_ref(order_ref)["status"]
                 except (KipayError, TelegramError, ValueError):
                     logger.exception("Unable to verify KiPay before cancellation: %s", order_ref)
                     gateway_status = "unknown"
             if gateway_status == "paid":
-                mark_paid(order_ref)
-                try:
-                    from payment import testimonials
-                    await testimonials.publish_testimonial(context.application, order_ref)
-                except Exception:
-                    logger.exception("Testimonial publication failed in paid cancellation check for %s", order_ref)
-                await deliver_paid_order(context.application, order_ref)
-                result_text = "Pembayaran sudah berhasil. Pesanan tetap diproses dan tidak dibatalkan."
+                # Dispatch once after re-reading the order below.
+                if mark_paid(order_ref):
+                    result_text = "Pembayaran berhasil. Pesanan tetap diproses."
+                else:
+                    result_text = "Pembayaran terlambat. Hubungi admin untuk pemeriksaan."
             elif gateway_status == "expired":
                 mark_expired(order_ref)
                 result_text = "KiPay mengonfirmasi invoice telah kedaluwarsa. Pesanan ditutup."
@@ -1688,8 +1695,7 @@ async def callback(update, context):
                     await testimonials.publish_testimonial(context.application, order_ref)
                 except Exception:
                     logger.exception("Testimonial publication failed after paid cancellation race for %s", order_ref)
-                if latest_order["status"] in {"paid", "preparing", "delivery_failed"}:
-                    mark_paid(order_ref)
+                if latest_order["status"] in {"paid", "preparing"}:
                     await deliver_paid_order(context.application, order_ref)
             page_text = (
                 f"<b>{html.escape(result_text)}</b>\n\n"
@@ -1738,7 +1744,7 @@ async def callback(update, context):
         elif action == "clear":
             clear_cart(q.from_user.id, "bulk")
             context.user_data.pop("district_voucher", None)
-            await _render_bulk(q, q.from_user.id)
+            await _render_bulk(q, q.from_user.id, context)
         elif action == "checkout":
             await _checkout(q, context, "bulk")
         elif action == "back":
@@ -1752,7 +1758,12 @@ def _claim_delivery(order_ref):
     with db.connection() as conn:
         changed = conn.execute(
             """UPDATE district_orders SET status='delivering',updated_at=CURRENT_TIMESTAMP
-               WHERE order_ref=? AND status IN ('preparing','delivery_failed')""",
+               WHERE order_ref=? AND status IN ('preparing','delivery_failed')
+                 AND stock_released=0 AND EXISTS (
+                     SELECT 1 FROM payment_orders p WHERE p.order_ref=district_orders.order_ref
+                     AND p.trx_id=district_orders.payment_trx_id AND p.status='paid'
+                     AND p.user_id=district_orders.user_id AND p.requested_amount=district_orders.total
+                 )""",
             (str(order_ref),),
         ).rowcount
         if changed:
@@ -1776,6 +1787,7 @@ async def deliver_paid_order(application, order_ref):
     order = get_order(order_ref)
     links = []
     expires_at = int(time.time()) + INVITE_TTL
+    sent = False
     try:
         for item in order["items"]:
             existing = item.get("delivery_links", "")
@@ -1805,19 +1817,33 @@ async def deliver_paid_order(application, order_ref):
         text += "\n".join(f"{idx}. <code>{html.escape(link)}</code>" for idx, link in enumerate(links, 1))
         text += f"\n\nMasa berlaku link: {INVITE_TTL // 3600} jam. Setiap link hanya dapat digunakan satu akun."
         await application.bot.send_message(order["user_id"], text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        sent = True
         with db.connection() as conn:
+            if not conn.execute("""UPDATE district_orders SET status='completed',
+                    updated_at=CURRENT_TIMESTAMP,completed_at=CURRENT_TIMESTAMP
+                    WHERE order_ref=? AND status='delivering'""", (order_ref,)).rowcount:
+                return
+            _event(conn, order_ref, "completed", "Invite link unik berhasil dibuat dan dikirim.")
             for item in order["items"]:
                 conn.execute(
                     "UPDATE district_products SET sold_count=sold_count+? WHERE product_id=?",
                     (item["quantity"], item["product_id"]),
                 )
-        _set_order_status(order_ref, "completed", "Invite link unik berhasil dibuat dan dikirim.")
-        _create_testimonial(order)
     except Exception as exc:
         logger.exception("District auto-delivery failed for %s", order_ref)
-        _set_order_status(order_ref, "delivery_failed", str(exc))
+        if sent or (isinstance(exc, NetworkError) and not isinstance(exc, BadRequest)):
+            # Telegram may already have delivered the message. Never replay blindly.
+            await _notify_admins(application, f"Periksa pengiriman {order_ref} sebelum retry. Status Telegram belum pasti.")
+            return
+        _set_order_status(order_ref, "delivery_failed", type(exc).__name__)
         await _notify_admins(application, f"⚠️ SIN DISTRICT delivery gagal untuk {order_ref}. Gunakan /district_retry {order_ref}.")
         await application.bot.send_message(order["user_id"], f"Pembayaran berhasil, tetapi pengiriman akses tertunda. Admin telah diberi tahu. Order: {order_ref}")
+
+    else:
+        try:
+            _create_testimonial(order)
+        except Exception:
+            logger.exception("Local testimonial failed after delivery order=%s", order_ref)
 
 
 def _create_testimonial(order):
@@ -1858,10 +1884,18 @@ async def retry_delivery(update, context):
         except (TypeError, ValueError):
             await update.effective_message.reply_text("Status pengiriman belum dapat dipastikan. Periksa log terlebih dahulu.")
             return
-        if (datetime.now() - started).total_seconds() < 600:
+        if (datetime.now(timezone.utc).replace(tzinfo=None) - started).total_seconds() < 600:
             await update.effective_message.reply_text("Order masih tercatat sedang diproses. Tunggu 10 menit sebelum retry untuk mencegah pengiriman ganda.")
             return
-        _set_order_status(order["order_ref"], "delivery_failed", "Admin membuka ulang proses yang macet lebih dari 10 menit.")
+        with db.connection() as conn:
+            changed = conn.execute("""UPDATE district_orders SET status='delivery_failed',updated_at=CURRENT_TIMESTAMP
+                WHERE order_ref=? AND status='delivering' AND updated_at=?""",
+                (order["order_ref"], order["updated_at"])).rowcount
+            if changed:
+                _event(conn, order["order_ref"], "delivery_failed", "Admin membuka ulang proses yang macet.")
+        if not changed:
+            await update.effective_message.reply_text("Status sudah berubah. Periksa ulang order.")
+            return
     elif order["status"] not in {"delivery_failed", "preparing"}:
         await update.effective_message.reply_text("Order tidak berada pada status yang dapat dikirim ulang.")
         return

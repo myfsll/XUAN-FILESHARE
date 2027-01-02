@@ -28,7 +28,8 @@ async def deliver_file(bot, chat_id, item):
         except RetryAfter as wait:
             if attempt:
                 raise
-            await asyncio.sleep(float(wait.retry_after) + 1)
+            delay = wait.retry_after
+            await asyncio.sleep((delay.total_seconds() if hasattr(delay, "total_seconds") else float(delay)) + 1)
 
 
 async def discard_session(session, bot):

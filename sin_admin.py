@@ -1,5 +1,7 @@
 """Admin command handlers for SIN - FILE SHARE."""
 import asyncio
+from contextlib import closing
+from telegram import InputFile
 import os
 import shutil
 import sqlite3
@@ -324,19 +326,24 @@ async def setlogchannel(update, context):
     await update.effective_message.reply_text("Log channel ID disimpan. Pengiriman log otomatis belum diaktifkan pada logger saat ini.")
 
 
+def _snapshot(path):
+    with closing(sqlite3.connect(db.DB_PATH)) as src, closing(sqlite3.connect(path)) as dst:
+        src.backup(dst, pages=256)
+        if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("Backup failed integrity check")
+
+
 async def backup(update, context):
     if await _deny(update): return
     target = os.getenv("SIN_BACKUP_PATH", "data/backups")
     os.makedirs(target, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     path = os.path.join(target, f"sin-fileshare-{stamp}.sqlite3")
     try:
-        src = sqlite3.connect(db.DB_PATH)
-        dst = sqlite3.connect(path)
-        with dst:
-            src.backup(dst)
-        dst.close(); src.close()
-        await update.effective_message.reply_document(open(path, "rb"), filename=os.path.basename(path), caption="Database backup selesai.")
+        await asyncio.to_thread(_snapshot, path)
+        with open(path, "rb") as stream:
+            document = InputFile(stream, filename=os.path.basename(path), read_file_handle=False)
+            await update.effective_message.reply_document(document, caption="Database backup selesai.")
     except Exception:
         import logging
         logging.exception("Database backup failed")
@@ -345,19 +352,19 @@ async def backup(update, context):
 
 async def dbstats(update, context):
     if await _deny(update): return
-    info = db.database_stats()
+    info = await asyncio.to_thread(db.database_stats)
     size = os.path.getsize(info["path"]) if os.path.exists(info["path"]) else 0
     await update.effective_message.reply_text(f"Database: SQLite\nPath: {info['path']}\nUkuran file utama: {_human_bytes(size)}\nIntegrity: {info['integrity']}\nTabel: {', '.join(info['tables'])}")
 
 
 async def dbcheck(update, context):
     if await _deny(update): return
-    await update.effective_message.reply_text("SQLite integrity_check: " + db.database_stats()["integrity"])
+    await update.effective_message.reply_text("SQLite integrity_check: " + (await asyncio.to_thread(db.database_stats))["integrity"])
 
 
 async def health(update, context):
     if await _deny(update): return
-    info = db.database_stats()
+    info = await asyncio.to_thread(db.database_stats)
     await update.effective_message.reply_text(f"Health: {'OK' if info['integrity']=='ok' else 'WARNING'}\nDatabase: {info['integrity']}\nPython process: alive")
 
 
@@ -369,19 +376,19 @@ async def broadcast(update, context):
         return
     from sin_fileshare_db import connection
     with connection() as conn:
-        ids = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE is_banned=0 ORDER BY user_id").fetchall()]
         cur = conn.execute(
-            "INSERT INTO broadcast_runs(admin_id,total,message,target,status,previewed) VALUES(?,?,?,'all','ready',1)",
-            (update.effective_user.id, len(ids), payload))
+            "INSERT INTO broadcast_runs(admin_id,total,message,target,status,previewed) VALUES(?,0,?,'all','ready',1)",
+            (update.effective_user.id, payload))
         run_id = cur.lastrowid
-        conn.executemany("INSERT INTO broadcast_recipients(run_id,user_id) VALUES(?,?)",
-                         [(run_id, uid) for uid in ids])
+        total = conn.execute("""INSERT INTO broadcast_recipients(run_id,user_id)
+                               SELECT ?,user_id FROM users WHERE is_banned=0""", (run_id,)).rowcount
+        conn.execute("UPDATE broadcast_runs SET total=? WHERE id=?", (total, run_id))
     kb = build_keyboard([
         [InlineKeyboardButton("🚀 CONFIRM SEND", callback_data=f"broadcast_confirm:{run_id}")],
         [InlineKeyboardButton("❌ CANCEL", callback_data=f"broadcast_cancel:{run_id}")]
     ])
     await update.effective_message.reply_text(
-        f"📢 BROADCAST PREVIEW\nID: {run_id}\nTarget: ALL USERS\nPenerima: {len(ids)}\n\n{payload}",
+        f"📢 BROADCAST PREVIEW\nID: {run_id}\nTarget: ALL USERS\nPenerima: {total}\n\n{payload}",
         reply_markup=kb)
 
 
@@ -414,6 +421,21 @@ def _broadcast_report_text(run_id, total, success, failed, skipped, status):
     return "📢 <b>BROADCAST REPORT</b>\n" + table
 
 
+def _recipients(run_id):
+    last = 0
+    while True:
+        with db.connection() as conn:
+            rows = conn.execute("""SELECT r.user_id FROM broadcast_recipients r
+                JOIN users u ON u.user_id=r.user_id
+                WHERE r.run_id=? AND r.status='pending' AND u.is_banned=0 AND r.user_id>?
+                ORDER BY r.user_id LIMIT 100""", (run_id, last)).fetchall()
+        if not rows:
+            return
+        for row in rows:
+            last = row[0]
+            yield last
+
+
 async def broadcast_confirm(update, context):
     q = update.callback_query
     if not _admin(update):
@@ -425,7 +447,7 @@ async def broadcast_confirm(update, context):
     with connection() as conn:
         cur = conn.execute(
             "UPDATE broadcast_runs SET status='sending' WHERE id=? AND admin_id=? "
-            "AND status='ready' AND message IS NOT NULL AND length(trim(message))>0",
+            "AND status='ready' AND NOT EXISTS (SELECT 1 FROM broadcast_runs WHERE status='sending') AND message IS NOT NULL AND length(trim(message))>0",
             (run_id, update.effective_user.id))
         claimed = cur.rowcount == 1
         row = conn.execute("SELECT message,total,status FROM broadcast_runs WHERE id=? AND admin_id=?",
@@ -441,12 +463,8 @@ async def broadcast_confirm(update, context):
         return
     await q.answer("Broadcast dimulai.")
     payload = row["message"]
-    with connection() as conn:
-        ids = [r[0] for r in conn.execute(
-            "SELECT user_id FROM broadcast_recipients WHERE run_id=? AND status='pending' ORDER BY user_id",
-            (run_id,)).fetchall()]
     ok = failed = 0
-    for index, uid in enumerate(ids):
+    for uid in _recipients(run_id):
         with connection() as conn:
             state = conn.execute("SELECT status FROM broadcast_runs WHERE id=?", (run_id,)).fetchone()
         if not state or state["status"] != "sending": break
@@ -523,5 +541,5 @@ def register(app):
     for name, callback in commands.items():
         app.add_handler(CommandHandler(name, callback))
     app.add_handler(CallbackQueryHandler(admin_confirm, pattern=r"^adm_(?:del_file:|del_batch:|cancel$)"))
-    app.add_handler(CallbackQueryHandler(broadcast_confirm, pattern=r"^broadcast_confirm:"))
+    app.add_handler(CallbackQueryHandler(broadcast_confirm, pattern=r"^broadcast_confirm:", block=False))
     app.add_handler(CallbackQueryHandler(broadcast_cancel, pattern=r"^broadcast_cancel:"))

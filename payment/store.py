@@ -1,4 +1,5 @@
 """SQLite persistence for payment transactions, sharing SIN's existing database."""
+from contextlib import nullcontext
 import sqlite3
 
 from sin_fileshare_db import connection
@@ -32,8 +33,8 @@ def init_payment_db():
         )""")
 
 
-def create_payment_order(order_ref, user_id, requested_amount, gateway_response):
-    with connection() as conn:
+def create_payment_order(order_ref, user_id, requested_amount, gateway_response, *, conn=None):
+    with (connection() if conn is None else nullcontext(conn)) as conn:
         conn.execute(
             """INSERT INTO payment_orders(
                 order_ref,user_id,requested_amount,unique_code,amount,fee_amount,
@@ -77,6 +78,7 @@ def update_payment_status(trx_id, gateway_data, delivery_id=None):
     if status not in {"pending", "paid", "expired", "failed", "cancelled", "unpaid"}:
         return False
     with connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         order = conn.execute(
             "SELECT * FROM payment_orders WHERE trx_id=?", (str(trx_id),)
         ).fetchone()
@@ -93,7 +95,7 @@ def update_payment_status(trx_id, gateway_data, delivery_id=None):
         current = str(order["status"]).lower()
         if current == "paid":
             return False
-        if status == "pending" and current in {"expired"}:
+        if current in {"expired", "failed", "cancelled"} and status != "paid":
             return False
         conn.execute(
             """UPDATE payment_orders SET status=?,
@@ -121,3 +123,14 @@ def list_recent_payments(limit=10):
                 (int(limit),),
             ).fetchall()
         ]
+
+
+def matches_invoice(payment, latest):
+    """Compare integer rupiah without rounding fractional amounts."""
+    if not isinstance(latest, dict):
+        return False
+    amount = latest.get("amount")
+    return (type(amount) in (int, str)
+            and str(amount) == str(payment["amount"])
+            and str(latest.get("trx_id") or "") == str(payment["trx_id"])
+            and latest.get("note") == payment["order_ref"])

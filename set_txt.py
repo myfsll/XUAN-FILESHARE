@@ -34,20 +34,6 @@ DEFAULTS = {
     "testi": "⭐ <b>TESTIMONIAL</b>\nTerima kasih telah order di Xuan File Share!",
     "broadcast": "📢 <b>INFORMASI UNTUK {NAME}</b>\n{MESSAGE}",
 }
-DEFAULT_NATIVE_RICH_MESSAGES = {
-    "welcome": {
-        "blocks": [
-            {"type": "heading", "size": 2, "text": "WELCOME {NAME} ❗"},
-            {"type": "table", "is_bordered": True, "cells": [
-                [{"text": "👤 USER ID", "is_header": True}, {"text": "{ID}"}],
-                [{"text": "👥 STATUS", "is_header": True}, {"text": "{VIP_COUNT} VIP"}],
-                [{"text": "💎 SALDO", "is_header": True}, {"text": "Rp{CASHBACK_BALANCE}"}],
-            ]},
-            {"type": "paragraph", "text": "Silahkan lanjut ke menu selanjutnya untuk list ataupun borong VIP 🛍️"},
-        ]
-    }
-}
-
 LABELS = {
     "welcome":"WELCOME TEXT", "listvip":"LIST VIP TEXT", "help":"HELP TEXT",
     "about":"ABOUT TEXT", "order":"ORDER TEXT", "payment":"PAYMENT TEXT",
@@ -223,6 +209,13 @@ def render_text(key, user=None, bot=None, context=None):
             if value is not None:
                 values[tag] = str(value)
     raw = get_text(key)
+    if key == "welcome" and raw == DEFAULTS[key]:
+        from telegram_tables import build_two_column_table
+        table = build_two_column_table("AKUN", "INFO", [
+            ("USER ID", values["ID"]), ("STATUS", values["VIP_COUNT"] + " VIP"),
+            ("SALDO", "Rp" + values["CASHBACK_BALANCE"]),
+        ])
+        raw = raw.replace("\n", "\n\n" + table + "\n\n", 1)
     for tag, value in values.items():
         safe = value if tag == "MENTION" else html.escape(value)
         raw = raw.replace("{" + tag + "}", safe)
@@ -342,9 +335,6 @@ def get_native_rich_message(key):
         raise KeyError(key)
     raw = db.get_setting("txt_rich_" + key, "") or ""
     if not raw:
-        default_payload = DEFAULT_NATIVE_RICH_MESSAGES.get(key)
-        if default_payload is not None and get_text(key) == DEFAULTS[key]:
-            return default_payload
         return None
     import json
     try:

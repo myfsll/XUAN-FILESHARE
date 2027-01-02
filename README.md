@@ -1,68 +1,34 @@
-<h1 align="center">🚀 SIN - FILE SHARE 🤖</h1>
-<h3 align="center">Secure • Private • Auto-Delete Telegram File Sharing</h3>
+# SIN-HUB V1.0 — Foundation & Stability
 
-<p align="center">
-  <a href="https://t.me/Who_Is_SM">
-    <img src="https://img.shields.io/badge/Telegram-Bot-blue?style=for-the-badge&logo=telegram">
-  </a>
-  <a href="https://www.python.org/">
-    <img src="https://img.shields.io/badge/Python-3.9+-yellow?style=for-the-badge&logo=python">
-  </a>
-  <img src="https://img.shields.io/badge/Status-Active-brightgreen?style=for-the-badge">
-</p>
+Bot Telegram untuk SIN DISTRICT dan File Share. Gunakan branch `SIN-HUB` dan satu proses polling. Panel admin tersedia melalui `/admin`. Bantuan admin tersedia melalui `/adminhelp`, `/adminpanel` dan `/help`.
 
-<p align="center">
-  <img src="https://img.shields.io/badge/🔐_Secure-success?style=for-the-badge">
-  <img src="https://img.shields.io/badge/👁️‍🗨️_Private-blueviolet?style=for-the-badge">
-  <img src="https://img.shields.io/badge/⏳_Auto_Delete-red?style=for-the-badge">
-</p>
+## Deployment di bot-hosting.net
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1. Jalankan `/backup` dari chat pribadi admin sebelum upgrade. Simpan salinan di tempat aman, jalankan `/dbcheck`, lalu hentikan instance lama. Pertahankan direktori data dan nilai `SIN_DB_PATH` lama. Backup juga memuat data pelanggan dan tautan akses.
+2. Pilih repo `myfsll/XUAN-FILESHARE` dan branch `SIN-HUB`. Gunakan Python 3.12, instal dengan `python -m pip install -r requirements.txt`, lalu gunakan startup `python -u bot.py`. Jika panel sudah memasang requirements, cukup jalankan startup. Jangan menjalankan dua instance dengan token yang sama.
+3. Isi `BOT_TOKEN`, `ADMIN_IDS` (ID numerik dipisah koma), dan `CHANNEL_ID` (ID channel storage privat). Gunakan disk persisten untuk `SIN_DB_PATH` dan `SIN_BACKUP_PATH` (default `data/backups`). Beri bot izin yang sesuai untuk akses storage, verifikasi keanggotaan dan pembuatan invite VIP.
+4. Untuk pengujian terpisah gunakan token bot uji, database salinan, channel uji, `PAYMENT_GATEWAY=kipay`, `KIPAY_MODE=sandbox`, `KIPAY_API_KEY` dari proyek sandbox dan `KIPAY_WEBHOOK_SECRET` yang sesuai. Mode lokal saja tidak mengganti jenis akun gateway. Jangan gunakan kunci produksi dalam pengujian.
+5. Arahkan HTTPS publik ke `/kipay/webhook`. Listener memakai `KIPAY_WEBHOOK_PORT`, lalu `SERVER_PORT`, lalu 8080. Tanpa API key atau secret, listener nonaktif. Aplikasi tidak menyediakan halaman web di root.
+6. Periksa log, `/health`, `/start`, `/admin`, satu link lama, satu batch, lalu `/kipaytest 10000` dan `/kipaystatus <TRX_ID>` di sandbox. Simulasi hanya untuk transaksi SBX. Periksa ulang setelah restart.
 
-⚡ Upload → 🔐 Secure → 🔗 Share → ⏳ Auto-Delete
+## Operasi dan pemulihan
 
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- Handler menerima interaksi di chat pribadi pemilik. Batas awal 12 update per 5 detik per akun dengan maksimal 4096 entri di memori. Admin membuat link, pengguna membuka link sesuai Force Subscribe. Gunakan channel storage khusus konten yang boleh dibagikan. Format CodeX lama dapat dihitung dari ID, sehingga token lama tidak cocok sebagai otorisasi VIP.
+- Startup menambahkan tabel `pending_deletions` dan indeks tanpa mengganti database. Satu worker membaca maksimal 25 jadwal tiap siklus, melindungi menu aktif dan mencoba ulang hingga tiga kali pada gangguan jaringan. Jadwal yang sudah ada di memori versi lama tidak bisa dipulihkan.
+- Broadcast memakai halaman 100 penerima. Broadcast terputus berstatus `partial` saat startup. Periksa `/broadcaststats` sebelum mengirim lagi.
+- Untuk invoice yang masih pending, gunakan REFRESH STATUS atau `/kipaystatus`. Selalu periksa gateway sebelum mengulang transaksi. Jika Telegram timeout saat pengiriman, periksa penerimaan akses terlebih dahulu. Gunakan `/district_retry <ORDER_REF>` hanya jika diperlukan. Status delivering memiliki masa tunggu 10 menit. Jika order terminal menerima pembayaran terlambat, admin perlu menanganinya secara manual.
+- Rollback dilakukan dengan menghentikan bot, mencadangkan kondisi terbaru dan kembali ke commit sebelumnya pada branch yang sama. Pertahankan data terbaru. Pulihkan backup lama hanya setelah rekonsiliasi transaksi baru.
 
-✨ ABOUT THE BOT
+## Verifikasi lokal
 
-SIN - FILE SHARE is a powerful Telegram bot that lets users upload files and instantly
-generate **private & secure shareable links**.
+Jalankan dari salinan repo terpisah tanpa kredensial aktif. Tes menggunakan SQLite sementara dan mock.
 
-✔ Anyone with the link can access the file  
-✔ Files auto-delete from user chat after a fixed time  
-✔ Original files stay safe in a private Telegram channel  
-✔ File-link creation is private-chat only; group media is ignored even when the bot is a group admin  
+```bash
+python -m compileall -q .
+SIN_DB_PATH="$(mktemp -d)/test.sqlite" python -m unittest discover -s tests -v
+```
 
-🔥 Perfect for **VIP content**, **temporary access**, and **secure delivery**
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-🎯 FEATURES
-
-📤 Upload Photo / Video / Animation / Audio / Voice / Video Note / Sticker / Document (all common file extensions)  
-🔗 Generate unique secure private links  
-🔒 Store files in private Telegram channel  
-⏳ Auto-delete delivered file from user chat (configurable; default 2 hours)  
-♾️ Reusable links stored persistently in SQLite  
-⚡ Async & ultra-fast performance  
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-🌀 HOW IT WORKS
-
-[ USER ] 📤 Upload File  
-   ↓  
-[ BOT ] 🔐 Secure & Store  
-   ↓  
-[ PRIVATE CHANNEL ] 📦 Safe Storage  
-   ↓  
-[ BOT ] 🔗 Generate Link  
-   ↓  
-[ USER ] 📥 Receive File  
-   ↓  
-⏳ Auto-Delete After configured duration  
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Detail audit dan batas pengujian tersedia di [CHANGELOG.md](CHANGELOG.md).
 
 ⚙️ CONFIGURATION
 
@@ -102,8 +68,6 @@ Admin sandbox commands:
 
 The webhook validates the KiPay HMAC-SHA256 signature and timestamp, fetches the transaction status server-to-server, checks the final amount, and applies status changes idempotently. Duplicate deliveries cannot mark a transaction paid twice. Sandbox payment tests do not deliver any product.
 
-The customer-facing SIN DISTRICT catalogue, isolated shopping carts, KiPay checkout, order tracking, and automatic invite delivery are implemented in the `feature/sin-district-store` branch. Keep `KIPAY_MODE=sandbox` until live credentials, public webhook routing, merchant setup, and production approval have been verified.
-
 ### Content protection
 
 Admin controls:
@@ -115,7 +79,7 @@ The setting is stored in SQLite and defaults to OFF. When enabled, single-file a
 
 ### User and batch management
 
-- `/createbatch` — start a private, per-user multi-file upload session
+- `/createbatch` — start a private, admin-only multi-file upload session
 - Upload files one by one, then use **ADD MORE FILES**, **FINISH UPLOAD**, or **CANCEL**
 - A batch link uses `?start=b_<token>`, remains reusable, and delivers items in upload order
 - Default batch limit is 20 files; admins can set 1–100 with `/setbatchlimit <NUMBER>`
@@ -175,38 +139,30 @@ python bot.py
 
 ## XUAN-FILESHARE Welcome & SIN DISTRICT Store
 
-The plain \`/start\` command opens a welcome landing page first. The existing FileShare deep-link routes (\`/start <file_code>\` and \`/start b_<batch_token>\`) remain on the original delivery path.
-
-Welcome buttons:
-- **SIN DISTRICT** — opens the separate digital store.
-- **FILE SHARE** — explains how to upload media and create a reusable link; the original upload/deep-link handlers remain active.
-- **REPORT BUG/CS** — opens a categorized support report flow. Reports store user ID, username, name, category, text, timestamp, and delivery status in the existing SQLite database. Admin notifications are sent to configured \`ADMIN_IDS\`; \`/reports\` lists recent reports.
-
-The welcome text is the built-in SIN DISTRICT default. Menu banners remain stored as Telegram file IDs in SQLite and can be changed by admins without source edits.
+The private /start command opens the SIN DISTRICT menu. The existing single-file, batch and CodeX routes still work. Admins can customize welcome templates. Support opens a contact link.
 
 SIN DISTRICT customer menu:
 - **LIST VIP** — one-time product selection. The existing catalogue, products, prices, and single-selection behavior are preserved. Selecting a product opens a per-product sample preview and confirmation screen before the QRIS invoice is created. The confirmation is tied to the Telegram user, product ID, quoted price, and a 30-minute session; price and stock are revalidated in the same SQLite transaction that creates the order. There are no quantity controls or clear-selection button in this mode.
 - **BORONG VIP** — independent multi-selection cart. Tapping a product toggles it on/off; selected buttons use green styling, unselected buttons use blue styling, and only this mode has **KOSONGKAN PILIHAN**.
 - **RIWAYAT ORDER** — customer order history and tracker.
 - **HELP / CUSTOMER SERVICE** — contact support.
-- **KEMBALI KE MENU UTAMA** — returns to the default store menu.
 
-Menu layouts use up to two inline buttons per row (the original LIST VIP product catalogue remains one product per row). Welcome, SIN DISTRICT, LIST VIP, and BORONG VIP each have independent optional banners. When a banner is absent, the bot falls back to a text menu. Banner records are keyed by banner type and (for product samples) the database `PRODUCT_ID`; they include the Telegram `file_id`, admin ID, and update timestamp. The image itself remains hosted by Telegram and is not committed to Git. Banner replacement is an upsert after a valid photo is received, so a failed upload does not remove the previous image.
+Menu layouts use up to two inline buttons per row (the original LIST VIP product catalogue remains one product per row). SIN DISTRICT, LIST VIP, and BORONG VIP each have independent optional banners. When a banner is absent, the bot falls back to a text menu. Banner records are keyed by banner type and (for product samples) the database `PRODUCT_ID`; they include the Telegram `file_id`, admin ID, and update timestamp. The image itself remains hosted by Telegram and is not committed to Git. Banner replacement is an upsert after a valid photo is received, so a failed upload does not remove the previous image.
 
 Both cart modes are stored in SQLite per Telegram user and expire after seven days of inactivity. They are isolated by user and by mode. Checkout re-reads product active state, current price, and stock before reserving stock and creating a KiPay invoice.
 
-Official Telegram inline button styling uses \`primary\` (blue), \`success\` (green), and \`danger\` (red). This project pins \`python-telegram-bot==22.8\`, which exposes the \`InlineKeyboardButton.style\` field. Styling is displayed only by supported Telegram clients (released after February 9, 2026); older clients show normal buttons.
+Official Telegram inline button styling uses `primary` (blue), `success` (green), and `danger` (red). This project pins `python-telegram-bot==22.8`, which exposes the `InlineKeyboardButton.style` field. Styling is displayed only by supported Telegram clients (released after February 9, 2026); older clients show normal buttons.
 
 Payment and fulfilment:
 - Checkout creates a KiPay QRIS invoice using the selected gateway.
 - The webhook verifies the signed event, fetches the transaction from KiPay, checks the amount, and updates payment status idempotently.
-- A verified payment triggers a unique Telegram invite link for each purchased unit. Links are limited to one member and expire after \`DISTRICT_INVITE_TTL\` seconds (default 86400). The bot must be an administrator of each destination channel/group.
-- Failed invite creation is recorded, admin notifications are sent, and \`/district_retry <ORDER_REF>\` retries delivery without regenerating links already persisted for that order.
+- A verified payment triggers a unique Telegram invite link for each purchased unit. Links are limited to one member and expire after `DISTRICT_INVITE_TTL` seconds (default 86400). The bot must be an administrator of each destination channel/group.
+- Failed invite creation is recorded, admin notifications are sent, and `/district_retry <ORDER_REF>` retries delivery without regenerating links already persisted for that order.
 - Finite stock is reserved at checkout and released on invoice failure or verified expiry. A user cancellation is recorded as `cancellation_requested`; the invoice is not falsely marked void because this integration has no gateway void endpoint. The QRIS image is removed from the chat, and the store menu is shown again. A successful KiPay status wins over a concurrent cancellation request. Regression coverage exercises both pending-invoice cancellation navigation and a paid-webhook race during cancellation.
 - Voucher codes support fixed or percentage discounts.
 
 Admin banner commands:
-- `/setbanner welcome|district|listvip|bulkvip` — request and save a replacement menu photo.
+- `/setbanner district|listvip|bulkvip` — request and save a replacement menu photo.
 - `/bannerlist` — list configured banners and update metadata.
 - `/deletebanner <TYPE>` — remove a menu banner.
 - `/setproductbanner <PRODUCT_ID>` — save a sample photo for a database product.
@@ -214,19 +170,18 @@ Admin banner commands:
 - `/productbanners` — list configured product sample photos.
 
 Admin commands:
-- \`/district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI\`
-- \`/district_products\`
-- \`/district_stock <PRODUCT_ID> <STOK|-1>\` (\`-1\` means unlimited)
-- \`/district_orders\`, \`/district_order <ORDER_REF>\`
-- \`/district_voucher CODE percent|fixed VALUE [MIN_TOTAL]\`
-- \`/district_retry <ORDER_REF>\`
-- \`/district_testimonial <ORDER_REF>\`
-- \`/reports\` — recent bug/CS reports
+- `/district_addproduct HARGA | CHAT_ID | NAMA | DESKRIPSI`
+- `/district_products`
+- `/district_stock <PRODUCT_ID> <STOK|-1>` (`-1` means unlimited)
+- `/district_orders`, `/district_order <ORDER_REF>`
+- `/district_voucher CODE percent|fixed VALUE [MIN_TOTAL]`
+- `/district_retry <ORDER_REF>`
+- `/district_testimonial <ORDER_REF>`
 
 Configure:
-- \`KIPAY_MODE=sandbox\` or \`KIPAY_MODE=production\` explicitly.
-- Existing KiPay API key, webhook secret, public HTTPS webhook routing, and \`PAYMENT_GATEWAY=kipay\` settings.
-- \`DISTRICT_INVITE_TTL=86400\` (optional; minimum 300 seconds).
+- `KIPAY_MODE=sandbox` or `KIPAY_MODE=production` explicitly.
+- Existing KiPay API key, webhook secret, public HTTPS webhook routing, and `PAYMENT_GATEWAY=kipay` settings.
+- `DISTRICT_INVITE_TTL=86400` (optional; minimum 300 seconds).
 - Set the bot as admin in every Telegram channel/group used as a product destination.
 
 Products are not preloaded with invented inventory. An administrator must add the actual product destination chat IDs and verify bot admin permissions before selling. Live payment and public HTTPS webhook connectivity must be tested with the merchant's real KiPay project before production use.
@@ -256,7 +211,7 @@ Products are not preloaded with invented inventory. An administrator must add th
 - Every Help Center callback re-checks the caller against `ADMIN_IDS`; callback data uses the `admin_help:` namespace. The Help Center does not display credentials or secret values.
 - Category pages provide command usage and descriptions, with navigation back to the Help Center or the SIN DISTRICT menu.
 - Shared keyboard helpers in `keyboard_layout.py` arrange two-column and single-column rows. Telegram still determines button width from each label and the client viewport.
-- Welcome, SIN DISTRICT, LIST VIP, checkout, Force Subscribe, support-report, and Help Center layouts use the shared builders. BORONG VIP uses one button per row; multi-select, selected/unselected styles, clear, checkout, and back actions remain intact.
+- SIN DISTRICT, LIST VIP, checkout, Force Subscribe, support-report, and Help Center layouts use the shared builders. BORONG VIP uses one button per row; multi-select, selected/unselected styles, clear, checkout, and back actions remain intact.
 - If a configured menu banner cannot be sent, the menu falls back to a text message. The Help Center itself does not depend on banner configuration.
 
 ## Admin Help Center and keyboard layout

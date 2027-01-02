@@ -64,7 +64,7 @@ class KipayClient:
         try:
             async with aiohttp.ClientSession(timeout=self.timeout) as session:
                 async with session.request(
-                    method, url, json=payload, headers=headers
+                    method, url, json=payload, headers=headers, allow_redirects=False
                 ) as response:
                     content_type = response.headers.get("Content-Type", "")
                     raw = await response.text()
@@ -87,8 +87,7 @@ class KipayClient:
                     if not isinstance(body, dict):
                         raise KipayError("Respons KiPay bukan objek JSON.")
                     if response.status < 200 or response.status >= 300:
-                        message = body.get("message") or body.get("error") or f"HTTP {response.status}"
-                        raise KipayError(f"KiPay API menolak request: {str(message)[:300]}")
+                        raise KipayError(f"KiPay API menolak request (HTTP {response.status}).")
                     return body
         except asyncio.TimeoutError as exc:
             raise KipayError(
@@ -113,7 +112,7 @@ class KipayClient:
         trx_id = result.get("trx_id")
         final_amount = result.get("amount")
         status = str(result.get("status") or "").lower()
-        if not trx_id or not isinstance(final_amount, int) or final_amount < amount:
+        if not trx_id or type(final_amount) is not int or final_amount < amount:
             raise KipayError("Respons create transaction KiPay tidak lengkap atau nominal tidak valid.")
         if status != "pending":
             raise KipayError(
@@ -134,16 +133,20 @@ class KipayClient:
         url = self._url(f"/{quote(str(trx_id), safe='')}/qr.png")
         try:
             async with aiohttp.ClientSession(timeout=self.timeout) as session:
-                async with session.get(url, headers={"Accept": "image/png"}) as response:
+                async with session.get(url, headers={"Accept": "image/png"}, allow_redirects=False) as response:
                     if response.status != 200:
                         raise KipayError(f"KiPay gagal mengambil QRIS (HTTP {response.status}).")
                     content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
                     if content_type != "image/png":
                         raise KipayError("Endpoint QRIS tidak mengembalikan image/png.")
-                    data = await response.read()
+                    data = bytearray()
+                    async for chunk in response.content.iter_chunked(65536):
+                        if len(data) + len(chunk) > 2 * 1024 * 1024:
+                            raise KipayError("Gambar QRIS terlalu besar.")
+                        data.extend(chunk)
                     if not data:
                         raise KipayError("Gambar QRIS kosong.")
-                    return data
+                    return bytes(data)
         except asyncio.TimeoutError as exc:
             raise KipayError("Request gambar QRIS timeout.") from exc
         except aiohttp.ClientError as exc:
