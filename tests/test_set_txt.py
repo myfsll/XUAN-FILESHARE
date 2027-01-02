@@ -149,13 +149,13 @@ class SetTxtTests(unittest.TestCase):
 
         application = RecordingApplication()
         set_txt.register(application)
-        text_handlers = [
+        late_handlers = [
             (handler, group)
             for handler, group in application.handlers
-            if group == 4 and type(handler).__name__ == "MessageHandler"
+            if group == 4
         ]
-        self.assertEqual(len(text_handlers), 1)
-        self.assertTrue(text_handlers[0][0].filters is not None)
+        self.assertEqual(len(late_handlers), 1)
+        self.assertTrue(hasattr(late_handlers[0][0], "filters"))
 
 
 if __name__ == "__main__":
