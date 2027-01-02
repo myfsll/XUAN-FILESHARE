@@ -17,6 +17,27 @@ class SetTxtTests(unittest.TestCase):
         db.DB_PATH = self.old_path
         self.temp.cleanup()
 
+    def test_multiple_messages_are_combined_into_one_table_article(self):
+        pending = {}
+        first = "| Field | Value |\n| --- | --- |\n| USER ID | {ID} |"
+        second = "WELCOME {NAME}\nSTATUS {VIP_COUNT} VIP"
+        set_txt.append_rich_message(pending, first)
+        rendered = set_txt.append_rich_message(pending, second)
+        self.assertIn("┌", rendered)
+        self.assertIn("USER ID", rendered)
+        self.assertIn("WELCOME {NAME}", rendered)
+        self.assertIn("STATUS {VIP_COUNT} VIP", rendered)
+        self.assertEqual(pending["draft_source"], first + "\n" + second)
+
+    def test_multiple_message_entity_offsets_use_utf16_units(self):
+        pending = {}
+        set_txt.append_rich_message(pending, "😀")
+        entity = {"type": "bold", "offset": 0, "length": 4}
+        set_txt.append_rich_message(pending, "Bold", [entity])
+        self.assertEqual(pending["draft_source_entities"][0]["offset"], 3)
+        self.assertEqual(pending["draft_source_entities"][0]["length"], 4)
+        self.assertIn("<b>Bold</b>", pending["draft"])
+
     def test_text_persists_and_reset_restores_default(self):
         value = "<b>Halo</b> ✨\nBaris kedua"
         set_txt.validate_text(value)
