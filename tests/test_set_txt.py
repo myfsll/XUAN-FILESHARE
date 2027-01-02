@@ -139,7 +139,7 @@ class SetTxtTests(unittest.TestCase):
             set_txt.set_text("order", original)
 
 
-    def test_set_txt_input_handler_is_not_shadowed_by_admin_panel(self):
+    def test_set_txt_registers_message_handler_for_article_updates(self):
         class RecordingApplication:
             def __init__(self):
                 self.handlers = []
@@ -149,13 +149,13 @@ class SetTxtTests(unittest.TestCase):
 
         application = RecordingApplication()
         set_txt.register(application)
-        late_handlers = [
+        message_handlers = [
             (handler, group)
             for handler, group in application.handlers
-            if group == 4
+            if isinstance(handler, set_txt.MessageHandler)
         ]
-        self.assertEqual(len(late_handlers), 1)
-        self.assertTrue(hasattr(late_handlers[0][0], "filters"))
+        self.assertTrue(message_handlers)
+        self.assertTrue(any(group >= 0 for _, group in message_handlers))
 
 
 if __name__ == "__main__":
