@@ -17,7 +17,7 @@ Changes are stored in SQLite and are used by subsequent template sends without r
 - Telegram formatting entities, links, mentions, code blocks, and blockquotes.
 - Telegram Premium custom emoji entities, including their original `custom_emoji_id`.
 - Plain paragraphs, headings represented with Telegram formatting, and bullet/numbered text.
-- Markdown pipe tables, rendered as Unicode bordered tables because Telegram messages do not support native HTML tables.
+- Markdown pipe tables, rendered as Unicode bordered tables because Telegram messages do not support native HTML tables. Premium emoji in table cells use their Unicode fallback; premium emoji elsewhere in the same article retain their custom entity.
 - Existing HTML templates and legacy plain-text settings remain readable.
 
 Example table input:
