@@ -13,6 +13,7 @@ from keyboard_layout import build_keyboard
 from telegram.constants import ParseMode
 from telegram.ext import CommandHandler, MessageHandler, CallbackQueryHandler, filters
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
+from rich_text_engine import message_to_html, entities_json
 import sin_fileshare_db as db
 
 log = logging.getLogger("sin-set-txt")
@@ -71,6 +72,35 @@ def set_text(key, value):
         raise KeyError(key)
     validate_text(value)
     db.set_setting("txt_" + key, value)
+    db.set_setting("txt_entities_" + key, "[]")
+
+
+def set_rich_text(key, value, entities=()):
+    """Persist rich HTML and original Telegram entity metadata atomically."""
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    validate_text(value)
+    with db.connection() as conn:
+        for setting_key, setting_value in (
+            ("txt_" + key, value),
+            ("txt_entities_" + key, entities_json(entities)),
+        ):
+            conn.execute(
+                """INSERT INTO settings(key,value) VALUES(?,?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP""",
+                (setting_key, setting_value),
+            )
+
+
+def get_entities(key):
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    import json
+    try:
+        value = json.loads(db.get_setting("txt_entities_" + key, "[]") or "[]")
+        return value if isinstance(value, list) else []
+    except (TypeError, ValueError):
+        return []
 
 def reset_text(key):
     if key not in DEFAULTS:
@@ -87,7 +117,7 @@ def reset_all():
         )
 
 class _HTMLValidator(HTMLParser):
-    ALLOWED = {"b","strong","i","em","u","s","del","code","pre","a","blockquote","tg-spoiler"}
+    ALLOWED = {"b","strong","i","em","u","s","del","code","pre","a","blockquote","tg-spoiler","tg-emoji"}
     VOID = set()
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -97,10 +127,12 @@ class _HTMLValidator(HTMLParser):
         if tag not in self.ALLOWED:
             self.error = f"Tag HTML <{tag}> tidak didukung Telegram."
             return
+        values = dict(attrs)
         if tag == "a":
-            values = dict(attrs)
             if not values.get("href","").startswith(("https://","http://","tg://","mailto:")):
                 self.error = "Tag <a> wajib memiliki href URL yang valid."
+        if tag == "tg-emoji" and not re.fullmatch(r"\d{5,30}", values.get("emoji-id", "")):
+            self.error = "Tag <tg-emoji> wajib memiliki emoji-id Telegram yang valid."
         self.stack.append(tag)
     def handle_startendtag(self, tag, attrs):
         if tag not in self.ALLOWED:
@@ -247,19 +279,30 @@ async def text_input(update, context):
     if not _admin(update) or not _private(update) or pending.get("admin_id") != update.effective_user.id:
         context.user_data.pop(SESSION_KEY, None)
         return
-    value = update.effective_message.text
+    message = update.effective_message
+    value = message.text or message.caption or ""
+    entities = message.entities or message.caption_entities or ()
     try:
-        validate_text(value)
+        rich_html = message_to_html(value, entities)
+        validate_text(rich_html)
     except ValueError as exc:
-        await update.effective_message.reply_text(f"❌ {html.escape(str(exc))}\nSilakan kirim ulang teks atau /cancel.")
+        await message.reply_text(f"❌ {html.escape(str(exc))}\\nSilakan kirim ulang pesan atau /cancel.")
         return
     key = pending["key"]
-    set_text(key, value)
-    context.user_data.pop(SESSION_KEY, None)
-    await update.effective_message.reply_text(
-        f"✅ <b>{LABELS[key]} BERHASIL DIPERBARUI!</b>\nTeks baru berhasil disimpan dan akan digunakan pada pemanggilan template berikutnya.",
-        parse_mode=ParseMode.HTML
-    )
+    pending["draft"] = rich_html
+    pending["draft_entities"] = entities_json(entities)
+    pending["created_at"] = time.time()
+    preview = f"<b>PREVIEW — {LABELS[key]}</b>\\n\\n{rich_html}\\n\\n<i>Perubahan belum disimpan.</i>"
+    try:
+        await message.reply_text(
+            preview,
+            parse_mode=ParseMode.HTML,
+            reply_markup=_kb([[( "SAVE", "save:" + key ), ( "CANCEL", "cancel" )]]),
+            disable_web_page_preview=True,
+        )
+    except Exception:
+        log.exception("SET TXT preview failed key=%s", key)
+        await message.reply_text("❌ Preview gagal dikirim. Periksa panjang dan format pesan, lalu kirim ulang atau /cancel.")
 
 async def callback(update, context):
     q = update.callback_query
@@ -271,7 +314,22 @@ async def callback(update, context):
         await q.answer("Selesaikan atau batalkan edit produk terlebih dahulu.", show_alert=True)
         return
     await q.answer()
-    if action == "menu":
+    if action.startswith("save:"):
+        key = action.split(":", 1)[1]
+        pending = context.user_data.get(SESSION_KEY) or {}
+        if key not in DEFAULTS or pending.get("key") != key or pending.get("admin_id") != q.from_user.id or not pending.get("draft"):
+            await q.answer("Draft tidak ditemukan atau sesi sudah berakhir.", show_alert=True)
+            return
+        try:
+            import json
+            set_rich_text(key, pending["draft"], json.loads(pending.get("draft_entities", "[]")))
+        except (ValueError, TypeError) as exc:
+            await q.edit_message_text(f"❌ Gagal menyimpan: {html.escape(str(exc))}", reply_markup=_menu())
+            context.user_data.pop(SESSION_KEY, None)
+            return
+        context.user_data.pop(SESSION_KEY, None)
+        await q.edit_message_text(f"✅ <b>{LABELS[key]} BERHASIL DISIMPAN</b>\\nRich text, tautan, dan metadata custom emoji telah diterapkan.", parse_mode=ParseMode.HTML, reply_markup=_menu())
+    elif action == "menu":
         await q.edit_message_text("<b>📝 SET TXT MANAGEMENT</b>\nPilih template:", reply_markup=_menu(), parse_mode=ParseMode.HTML)
     elif action == "panel":
         await q.edit_message_text("<b>XUAN FILE SHARE — ADMIN CONTROL CENTER</b>\nPilih modul.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("MAIN MENU", callback_data="xap:home")]]), parse_mode=ParseMode.HTML)
