@@ -41,6 +41,14 @@ class RichTextEngineTests(unittest.TestCase):
     def test_plain_text_is_html_escaped(self):
         self.assertEqual(message_to_html("<not-a-tag>"), "&lt;not-a-tag&gt;")
 
+    def test_formatted_article_can_contain_a_table(self):
+        text = "Title\\n| Item | Price |\\n| --- | --- |\\n| VIP | Rp10.000 |"
+        entities = [{"type": "bold", "offset": 0, "length": 5}]
+        rendered = message_to_html(text, entities)
+        self.assertIn("<b>Title</b>", rendered)
+        self.assertIn("<pre>", rendered)
+        self.assertIn("Rp10.000", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
