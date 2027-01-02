@@ -255,8 +255,6 @@ def _rich_text_to_html(value):
         "strikethrough": ("<s>", "</s>"),
         "spoiler": ("<tg-spoiler>", "</tg-spoiler>"),
         "code": ("<code>", "</code>"),
-        "subscript": ("<sub>", "</sub>"),
-        "superscript": ("<sup>", "</sup>"),
         "marked": ("<u>", "</u>"),
     }
     if kind in tags:
