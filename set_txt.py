@@ -13,7 +13,7 @@ from keyboard_layout import build_keyboard
 from telegram.constants import ParseMode
 from telegram.ext import CommandHandler, MessageHandler, CallbackQueryHandler, filters
 from premium_emoji import PremiumInlineKeyboardButton as InlineKeyboardButton
-from rich_text_engine import message_to_html, entities_json, serialize_entities
+from rich_text_engine import message_to_html, entities_json, serialize_entities, rich_message_to_html, get_rich_message_payload
 import sin_fileshare_db as db
 
 log = logging.getLogger("sin-set-txt")
@@ -296,8 +296,26 @@ def append_rich_message(pending, text, entities=()):
     combined_entities = list(previous_entities) + shifted
     pending["draft_source"] = combined_text
     pending["draft_source_entities"] = combined_entities
-    pending["draft"] = message_to_html(combined_text, combined_entities)
+    prefix = str(pending.get("draft_prefix_html", "") or "")
+    rendered = message_to_html(combined_text, combined_entities)
+    pending["draft"] = prefix + ("\\n" if prefix and rendered else "") + rendered
     pending["draft_entities"] = entities_json(combined_entities)
+    return pending["draft"]
+
+
+def append_rich_article(pending, article_html):
+    """Append one native Telegram article while retaining earlier draft content."""
+    previous = str(pending.get("draft", "") or "")
+    if previous:
+        pending["draft_prefix_html"] = previous
+    else:
+        pending["draft_prefix_html"] = ""
+    pending["draft_source"] = ""
+    pending["draft_source_entities"] = []
+    pending["draft_entities"] = "[]"
+    prefix = pending["draft_prefix_html"]
+    pending["draft"] = prefix + ("\\n" if prefix else "") + article_html
+    pending["draft_has_native_article"] = True
     return pending["draft"]
 
 
@@ -313,16 +331,26 @@ async def text_input(update, context):
         context.user_data.pop(SESSION_KEY, None)
         return
     message = update.effective_message
+    if message is None:
+        return
+    native_article = get_rich_message_payload(message)
     value = message.text or message.caption or ""
     entities = message.entities or message.caption_entities or ()
-    if not value:
-        await message.reply_text("❌ Pesan harus berisi teks. Kirim teks atau /cancel.")
-        return
     try:
-        rich_html = append_rich_message(pending, value, entities)
+        if native_article is not None:
+            article_html = rich_message_to_html(native_article)
+            rich_html = append_rich_article(pending, article_html)
+        elif value:
+            rich_html = append_rich_message(pending, value, entities)
+        else:
+            await message.reply_text(
+                "❌ Pesan ini tidak berisi teks atau artikel Telegram yang dapat dibaca. "
+                "Kirim melalui menu Artikel Telegram, lalu tekan Kirim."
+            )
+            return
         validate_text(rich_html)
     except ValueError as exc:
-        await message.reply_text(f"❌ {html.escape(str(exc))}\nSilakan kirim ulang pesan atau /cancel.")
+        await message.reply_text(f"❌ {html.escape(str(exc))}\\nSilakan kirim ulang pesan atau /cancel.")
         return
     key = pending["key"]
     pending["created_at"] = time.time()
@@ -444,4 +472,4 @@ def register(application):
     # Keep SET TXT input in its own later handler group. The admin panel's broad
     # text handler is registered first in group=2 and otherwise consumes every
     # private text update before this handler can persist the template.
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_input), group=4)
+    # Native Telegram Article messages may have Message.rich_message without Message.text.\n    application.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, text_input), group=4)
