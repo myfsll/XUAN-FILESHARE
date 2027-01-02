@@ -5,6 +5,7 @@ HTML parse-mode representation so existing HTML send paths remain compatible.
 """
 import html
 import json
+import os
 import re
 
 
@@ -55,14 +56,24 @@ def _entity_tag(entity, selected_text):
         return "<code>", "</code>"
     if kind == "pre":
         language = entity.get("language")
-        attr = f' language="{html.escape(language, quote=True)}"' if language else ""
-        return f"<pre{attr}>", "</pre>"
+        if language:
+            safe_language = html.escape(language, quote=True)
+            return f'<pre><code class="language-{safe_language}">', "</code></pre>"
+        return "<pre>", "</pre>"
+    if kind in {"blockquote", "expandable_blockquote"}:
+        return "<blockquote>", "</blockquote>"
     if kind == "text_link" and entity.get("url"):
         url = html.escape(entity["url"], quote=True)
         return f'<a href="{url}">', "</a>"
     if kind == "text_mention" and entity.get("user_id"):
         return f'<a href="tg://user?id={int(entity["user_id"])}">', "</a>"
     if kind == "custom_emoji" and entity.get("custom_emoji_id"):
+        enabled = os.getenv(
+            "SIN_HUB_ENABLE_PREMIUM_MESSAGE_EMOJI",
+            os.getenv("SIN_HUB_ENABLE_PREMIUM_BUTTON_ICONS", "0"),
+        ).strip().lower() in {"1", "true", "yes", "on"}
+        if not enabled:
+            return None
         return f'<tg-emoji emoji-id="{html.escape(str(entity["custom_emoji_id"]), quote=True)}">', "</tg-emoji>"
     return None
 
